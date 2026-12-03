@@ -1,46 +1,55 @@
 
 # ============================================================
 # VÉRTIKA LEAD HUNTER
-# PARTE 1/4 — ESTRUTURA, BANCO, MODELOS E SEGURANÇA
+# PARTE 1/4 — ESTRUTURA, BANCO, MODELOS E AUTENTICAÇÃO
 # ============================================================
 
 import os
 import io
 import csv
+import json
 import secrets
+import logging
 import smtplib
-from datetime import datetime, date, timezone, timedelta
+
+from datetime import datetime, date, time, timezone, timedelta
 from functools import wraps
 from email.message import EmailMessage
 
 from flask import (
-    Flask, request, redirect, url_for, session,
-    flash, Response, send_file, abort
+    Flask, request, redirect, url_for, session, flash,
+    Response, send_file, abort, jsonify
 )
+
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFProtect, generate_csrf
-from werkzeug.security import generate_password_hash, check_password_hash
-from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from sqlalchemy import func
+from werkzeug.security import (
+    generate_password_hash,
+    check_password_hash
+)
+from itsdangerous import (
+    URLSafeTimedSerializer,
+    BadSignature,
+    SignatureExpired
+)
+from sqlalchemy import func, or_, text as sql_text, inspect
+from werkzeug.exceptions import HTTPException
 from openpyxl import Workbook, load_workbook
 from markupsafe import escape
 
 
 # ------------------------------------------------------------
-# CONFIGURAÇÕES GERAIS
+# CONFIGURAÇÕES
 # ------------------------------------------------------------
 
 APP_NAME = "Vértika Lead Hunter"
 BRAND_NAME = "Vértika Inteligência & Tecnologia"
 BRAND_WHATSAPP = os.getenv(
-    "VERTIKA_WHATSAPP",
+    "BRAND_WHATSAPP",
     "+55 11 94894-4355"
 )
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "sqlite:///lead_hunter_local.db"
-)
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace(
@@ -49,24 +58,51 @@ if DATABASE_URL.startswith("postgres://"):
         1
     )
 
+if not DATABASE_URL:
+    DATABASE_URL = "sqlite:///lead_hunter_local.db"
+
 app = Flask(__name__)
 
-app.config["SECRET_KEY"] = os.getenv(
-    "SECRET_KEY",
-    "CHAVE_TEMPORARIA_TROCAR_ANTES_DE_PUBLICAR"
+app.config.update(
+    SECRET_KEY=os.getenv("SECRET_KEY"),
+
+    SQLALCHEMY_DATABASE_URI=DATABASE_URL,
+    SQLALCHEMY_TRACK_MODIFICATIONS=False,
+
+    SQLALCHEMY_ENGINE_OPTIONS={
+        "pool_pre_ping": True
+    },
+
+    MAX_CONTENT_LENGTH=10 * 1024 * 1024,
+
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=(
+        os.getenv("COOKIE_SECURE", "true").lower() == "true"
+    ),
+
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8)
 )
 
-app.config["SQLALCHEMY_DATABASE_URI"] = DATABASE_URL
-app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = (
-    os.getenv("COOKIE_SECURE", "true").lower() == "true"
-)
-app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
+if not app.config["SECRET_KEY"]:
+    if os.getenv("RENDER") or os.getenv("FLASK_ENV") == "production":
+        raise RuntimeError(
+            "Configure SECRET_KEY nas variáveis de ambiente."
+        )
+
+    app.config["SECRET_KEY"] = secrets.token_hex(32)
+
+if (
+    os.getenv("RENDER")
+    and app.config["SECRET_KEY"] ==
+    "CHAVE_TEMPORARIA_TROCAR_ANTES_DE_PUBLICAR"
+):
+    raise RuntimeError("SECRET_KEY insegura para produção.")
 
 db = SQLAlchemy(app)
 csrf = CSRFProtect(app)
+
+app.logger.setLevel(logging.INFO)
 
 
 # ------------------------------------------------------------
@@ -77,12 +113,6 @@ ROLE_MASTER = "MASTER"
 ROLE_ADMIN = "COMPANY_ADMIN"
 ROLE_COLLABORATOR = "COLLABORATOR"
 
-ROLES = [
-    ROLE_MASTER,
-    ROLE_ADMIN,
-    ROLE_COLLABORATOR
-]
-
 LEAD_STATUSES = [
     "Novo",
     "Em contato",
@@ -92,7 +122,7 @@ LEAD_STATUSES = [
     "Perdido"
 ]
 
-MODALITIES = [
+LEAD_MODALITIES = [
     "Veículo",
     "Imóvel",
     "Empréstimo pessoal",
@@ -102,50 +132,90 @@ MODALITIES = [
 ]
 
 
+# ------------------------------------------------------------
+# FUNÇÕES AUXILIARES
+# ------------------------------------------------------------
+
 def utc_now():
     return datetime.now(timezone.utc)
 
 
 def format_money(value):
-    value = float(value or 0)
-    return (
-        "R$ "
-        + f"{value:,.2f}".replace(",", "X")
-        .replace(".", ",")
-        .replace("X", ".")
+    try:
+        valor = float(value or 0)
+        texto = f"{valor:,.2f}"
+        texto = texto.replace(",", "X")
+        texto = texto.replace(".", ",")
+        texto = texto.replace("X", ".")
+        return f"R$ {texto}"
+    except (ValueError, TypeError):
+        return "R$ 0,00"
+
+
+def clean_text(value, limit=500):
+    if value is None:
+        return ""
+
+    return str(value).strip()[:limit]
+
+
+def parse_date(value):
+    if not value:
+        return None
+
+    try:
+        return datetime.strptime(
+            str(value).strip(),
+            "%Y-%m-%d"
+        ).date()
+    except (ValueError, TypeError):
+        return None
+
+
+def safe_html(value):
+    return str(escape(value if value is not None else ""))
+
+
+def password_serializer():
+    return URLSafeTimedSerializer(
+        app.config["SECRET_KEY"]
     )
 
 
-def clean_text(value, limit=2000):
-    return str(value or "").strip()[:limit]
+def normalize_phone(value):
+    return "".join(
+        character
+        for character in str(value or "")
+        if character.isdigit()
+    )
 
 
 # ------------------------------------------------------------
-# MODELO: EMPRESAS CONTRATANTES
+# MODELOS DO BANCO
 # ------------------------------------------------------------
 
 class Company(db.Model):
+    __tablename__ = "companies"
 
-    id = db.Column(
-        db.Integer,
-        primary_key=True
-    )
+    id = db.Column(db.Integer, primary_key=True)
 
     name = db.Column(
-        db.String(160),
+        db.String(180),
         nullable=False
     )
 
     document = db.Column(
-        db.String(40)
+        db.String(40),
+        unique=True,
+        nullable=True
     )
 
     contact_name = db.Column(
-        db.String(120)
+        db.String(150)
     )
 
     email = db.Column(
-        db.String(160)
+        db.String(180)
     )
 
     phone = db.Column(
@@ -159,7 +229,7 @@ class Company(db.Model):
     )
 
     plan = db.Column(
-        db.String(40),
+        db.String(80),
         default="A definir"
     )
 
@@ -170,11 +240,8 @@ class Company(db.Model):
     )
 
 
-# ------------------------------------------------------------
-# MODELO: USUÁRIOS E PERMISSÕES
-# ------------------------------------------------------------
-
 class User(db.Model):
+    __tablename__ = "users"
 
     id = db.Column(
         db.Integer,
@@ -183,18 +250,18 @@ class User(db.Model):
 
     company_id = db.Column(
         db.Integer,
-        db.ForeignKey("company.id"),
+        db.ForeignKey("companies.id"),
         nullable=True,
         index=True
     )
 
     name = db.Column(
-        db.String(120),
+        db.String(150),
         nullable=False
     )
 
     email = db.Column(
-        db.String(160),
+        db.String(180),
         unique=True,
         nullable=False,
         index=True
@@ -206,7 +273,7 @@ class User(db.Model):
     )
 
     role = db.Column(
-        db.String(30),
+        db.String(40),
         nullable=False,
         default=ROLE_COLLABORATOR
     )
@@ -223,12 +290,14 @@ class User(db.Model):
         nullable=False
     )
 
+    company = db.relationship(
+        "Company",
+        backref="users"
+    )
 
-# ------------------------------------------------------------
-# MODELO: LEADS
-# ------------------------------------------------------------
 
 class Lead(db.Model):
+    __tablename__ = "leads"
 
     id = db.Column(
         db.Integer,
@@ -237,20 +306,20 @@ class Lead(db.Model):
 
     company_id = db.Column(
         db.Integer,
-        db.ForeignKey("company.id"),
+        db.ForeignKey("companies.id"),
         nullable=True,
         index=True
     )
 
     assigned_user_id = db.Column(
         db.Integer,
-        db.ForeignKey("user.id"),
+        db.ForeignKey("users.id"),
         nullable=True,
         index=True
     )
 
     name = db.Column(
-        db.String(120),
+        db.String(180),
         nullable=False
     )
 
@@ -261,11 +330,11 @@ class Lead(db.Model):
     )
 
     email = db.Column(
-        db.String(160)
+        db.String(180)
     )
 
     state = db.Column(
-        db.String(80)
+        db.String(100)
     )
 
     modality = db.Column(
@@ -277,7 +346,7 @@ class Lead(db.Model):
     )
 
     status = db.Column(
-        db.String(30),
+        db.String(40),
         default="Novo",
         nullable=False
     )
@@ -299,8 +368,8 @@ class Lead(db.Model):
     )
 
     source = db.Column(
-        db.String(80),
-        default="Formulário público"
+        db.String(100),
+        default="Manual"
     )
 
     created_at = db.Column(
@@ -312,15 +381,23 @@ class Lead(db.Model):
     updated_at = db.Column(
         db.DateTime(timezone=True),
         default=utc_now,
+        onupdate=utc_now,
         nullable=False
     )
 
+    company = db.relationship(
+        "Company",
+        backref="leads"
+    )
 
-# ------------------------------------------------------------
-# MODELO: CONTRATOS
-# ------------------------------------------------------------
+    assigned_user = db.relationship(
+        "User",
+        backref="assigned_leads"
+    )
+
 
 class Contract(db.Model):
+    __tablename__ = "contracts"
 
     id = db.Column(
         db.Integer,
@@ -329,13 +406,13 @@ class Contract(db.Model):
 
     company_id = db.Column(
         db.Integer,
-        db.ForeignKey("company.id"),
+        db.ForeignKey("companies.id"),
         nullable=False,
         index=True
     )
 
     title = db.Column(
-        db.String(160),
+        db.String(180),
         nullable=False
     )
 
@@ -353,7 +430,7 @@ class Contract(db.Model):
     )
 
     status = db.Column(
-        db.String(30),
+        db.String(40),
         default="Ativo"
     )
 
@@ -363,16 +440,17 @@ class Contract(db.Model):
 
     created_at = db.Column(
         db.DateTime(timezone=True),
-        default=utc_now,
-        nullable=False
+        default=utc_now
+    )
+
+    company = db.relationship(
+        "Company",
+        backref="contracts"
     )
 
 
-# ------------------------------------------------------------
-# MODELO: FINANCEIRO E COBRANÇAS
-# ------------------------------------------------------------
-
 class Invoice(db.Model):
+    __tablename__ = "invoices"
 
     id = db.Column(
         db.Integer,
@@ -381,7 +459,7 @@ class Invoice(db.Model):
 
     company_id = db.Column(
         db.Integer,
-        db.ForeignKey("company.id"),
+        db.ForeignKey("companies.id"),
         nullable=False,
         index=True
     )
@@ -407,22 +485,23 @@ class Invoice(db.Model):
     )
 
     status = db.Column(
-        db.String(30),
+        db.String(40),
         default="Pendente"
     )
 
     created_at = db.Column(
         db.DateTime(timezone=True),
-        default=utc_now,
-        nullable=False
+        default=utc_now
+    )
+
+    company = db.relationship(
+        "Company",
+        backref="invoices"
     )
 
 
-# ------------------------------------------------------------
-# MODELO: AUDITORIA
-# ------------------------------------------------------------
-
 class Audit(db.Model):
+    __tablename__ = "audits"
 
     id = db.Column(
         db.Integer,
@@ -431,17 +510,18 @@ class Audit(db.Model):
 
     user_id = db.Column(
         db.Integer,
-        db.ForeignKey("user.id"),
+        db.ForeignKey("users.id"),
         nullable=True
     )
 
     company_id = db.Column(
         db.Integer,
+        db.ForeignKey("companies.id"),
         nullable=True
     )
 
     action = db.Column(
-        db.String(180),
+        db.String(255),
         nullable=False
     )
 
@@ -453,12 +533,11 @@ class Audit(db.Model):
 
 
 # ------------------------------------------------------------
-# USUÁRIO ATUAL
+# USUÁRIO ATUAL E PERMISSÕES
 # ------------------------------------------------------------
 
 def current_user():
-
-    user_id = session.get("uid")
+    user_id = session.get("user_id")
 
     if not user_id:
         return None
@@ -466,68 +545,114 @@ def current_user():
     return db.session.get(User, user_id)
 
 
-# ------------------------------------------------------------
-# REGISTRO DE AUDITORIA
-# ------------------------------------------------------------
+def lh_company_id():
+    usuario = current_user()
 
-def audit(action, company_id=None):
+    if not usuario:
+        return None
 
-    user = current_user()
+    return usuario.company_id
 
-    event = Audit(
-        user_id=user.id if user else None,
-        company_id=(
-            company_id
-            if company_id is not None
-            else (user.company_id if user else None)
-        ),
-        action=clean_text(action, 180)
+
+def lh_is_master():
+    usuario = current_user()
+
+    return bool(
+        usuario and usuario.role == ROLE_MASTER
     )
 
-    db.session.add(event)
-    db.session.commit()
+
+def lh_can_manage_users():
+    usuario = current_user()
+
+    return bool(
+        usuario and usuario.role in [
+            ROLE_MASTER,
+            ROLE_ADMIN
+        ]
+    )
+
+
+def visible_leads_query():
+    usuario = current_user()
+
+    query = Lead.query
+
+    if not usuario:
+        return query.filter(False)
+
+    if usuario.role == ROLE_MASTER:
+        return query
+
+    if usuario.role == ROLE_ADMIN:
+        return query.filter(
+            Lead.company_id == usuario.company_id
+        )
+
+    return query.filter(
+        Lead.company_id == usuario.company_id,
+        Lead.assigned_user_id == usuario.id
+    )
 
 
 # ------------------------------------------------------------
-# PROTEÇÃO DE LOGIN
+# AUDITORIA
 # ------------------------------------------------------------
 
-def login_required(function):
+def audit(action):
+    usuario = current_user()
 
-    @wraps(function)
+    registro = Audit(
+        user_id=usuario.id if usuario else None,
+        company_id=usuario.company_id if usuario else None,
+        action=clean_text(action, 255)
+    )
+
+    db.session.add(registro)
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception(
+            "Falha ao registrar auditoria"
+        )
+
+
+# ------------------------------------------------------------
+# DECORADORES DE AUTENTICAÇÃO
+# ------------------------------------------------------------
+
+def login_required(funcao):
+    @wraps(funcao)
     def wrapper(*args, **kwargs):
+        usuario = current_user()
 
-        user = current_user()
-
-        if not user or not user.active:
+        if not usuario or not usuario.active:
             session.clear()
+            flash("Faça login para continuar.")
             return redirect(url_for("login"))
 
-        return function(*args, **kwargs)
+        return funcao(*args, **kwargs)
 
     return wrapper
 
 
-# ------------------------------------------------------------
-# CONTROLE DE PERFIS
-# ------------------------------------------------------------
-
-def roles_required(*allowed_roles):
-
-    def decorator(function):
-
-        @wraps(function)
+def roles_required(*roles):
+    def decorator(funcao):
+        @wraps(funcao)
         def wrapper(*args, **kwargs):
+            usuario = current_user()
 
-            user = current_user()
-
-            if not user:
+            if not usuario or not usuario.active:
+                session.clear()
+                flash("Faça login para continuar.")
                 return redirect(url_for("login"))
 
-            if user.role not in allowed_roles:
+            if usuario.role not in roles:
                 abort(403)
 
-            return function(*args, **kwargs)
+            return funcao(*args, **kwargs)
 
         return wrapper
 
@@ -535,376 +660,477 @@ def roles_required(*allowed_roles):
 
 
 # ------------------------------------------------------------
-# ISOLAMENTO DOS LEADS POR EMPRESA
-# ------------------------------------------------------------
-
-def visible_leads_query():
-
-    user = current_user()
-
-    query = Lead.query
-
-    if not user:
-        return query.filter(False)
-
-    if user.role == ROLE_MASTER:
-        return query
-
-    if user.role == ROLE_ADMIN:
-        return query.filter(
-            Lead.company_id == user.company_id
-        )
-
-    return query.filter(
-        Lead.company_id == user.company_id,
-        Lead.assigned_user_id == user.id
-    )
-
-
-# ------------------------------------------------------------
-# ESCAPE DE TEXTO PARA EXIBIÇÃO
-# ------------------------------------------------------------
-
-def safe_html(value):
-
-    return str(escape(value or ""))
-
-
-# ------------------------------------------------------------
-# DATAS
-# ------------------------------------------------------------
-
-def parse_date(value):
-
-    if not value:
-        return None
-
-    try:
-        return date.fromisoformat(value)
-    except (ValueError, TypeError):
-        return None
-
-
-# ------------------------------------------------------------
-# TOKEN PARA RECUPERAÇÃO DE SENHA
-# ------------------------------------------------------------
-
-def password_serializer():
-
-    return URLSafeTimedSerializer(
-        app.config["SECRET_KEY"]
-    )
-
-
-# ------------------------------------------------------------
-# INICIALIZAÇÃO DO MASTER
+# CRIAÇÃO SEGURA DO MASTER INICIAL
 # ------------------------------------------------------------
 
 def bootstrap_master():
-
     email = (
         os.getenv("MASTER_EMAIL")
         or os.getenv("ADMIN_USER")
-    )
+        or ""
+    ).strip().lower()
 
-    password = (
+    senha = (
         os.getenv("MASTER_PASSWORD")
         or os.getenv("ADMIN_PASSWORD")
+        or ""
     )
 
-    if not email or not password:
-
+    if not email or not senha:
         app.logger.warning(
-            "Configure MASTER_EMAIL e MASTER_PASSWORD."
+            "MASTER não criado: configure MASTER_EMAIL "
+            "e MASTER_PASSWORD."
         )
-
         return
 
-    email = email.strip().lower()
-
-    existing = User.query.filter_by(
-        email=email
+    existente = User.query.filter(
+        func.lower(User.email) == email
     ).first()
 
-    if existing:
-
-        if existing.role != ROLE_MASTER:
-
-            app.logger.warning(
-                "O e-mail MASTER já existe com outro perfil. "
-                "Nenhuma conta foi sobrescrita."
-            )
-
+    if existente:
+        app.logger.info(
+            "Usuário MASTER já existente. Dados preservados."
+        )
         return
 
     master = User(
         name="Administrador Vértika",
         email=email,
-        password_hash=generate_password_hash(password),
+        password_hash=generate_password_hash(senha),
         role=ROLE_MASTER,
-        active=True
+        active=True,
+        company_id=None
     )
 
     db.session.add(master)
     db.session.commit()
 
     app.logger.info(
-        "Acesso MASTER inicial criado."
+        "Usuário MASTER inicial criado."
     )
 
 
-# FIM DA PARTE 1
-# NÃO COLOQUE app.run AINDA.
-# A PARTE 2 CONTINUA ABAIXO DESTE CÓDIGO.
 # ============================================================
-# VÉRTIKA LEAD HUNTER — PARTE 2/4
-# Cole abaixo da PARTE 1
+# FIM DA PARTE 1/4
+# A PARTE 2 CONTINUA NO MESMO ARQUIVO.
+# ============================================================
+# ============================================================
+# VÉRTIKA LEAD HUNTER
+# PARTE 2/4 — E-MAIL, INTERFACE, LOGIN E PAINEL
 # ============================================================
 
-import os
-import secrets
-from datetime import datetime, timedelta
-from flask import request, redirect, url_for, session, flash
-from sqlalchemy import func, or_
-from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from markupsafe import escape
 
 # ------------------------------------------------------------
-# CONFIGURAÇÃO DE E-MAIL
+# ENVIO DE E-MAIL
 # ------------------------------------------------------------
 
 def send_email(destinatario, assunto, mensagem):
-    import smtplib
-    from email.mime.text import MIMEText
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+    remetente = os.getenv("SMTP_FROM", smtp_user).strip()
 
-    servidor = os.getenv("SMTP_SERVER")
-    porta = int(os.getenv("SMTP_PORT", "587"))
-    usuario = os.getenv("SMTP_USER")
-    senha = os.getenv("SMTP_PASSWORD")
-    remetente = os.getenv("SMTP_FROM", usuario or "")
-
-    if not all([servidor, usuario, senha, remetente]):
+    if not all([
+        smtp_host,
+        smtp_user,
+        smtp_password,
+        remetente,
+        destinatario
+    ]):
         app.logger.warning(
-            "SMTP não configurado. E-mail não enviado para %s",
-            destinatario
+            "E-mail não enviado: configuração SMTP incompleta."
         )
         return False
 
-    try:
-        email = MIMEText(mensagem, "plain", "utf-8")
-        email["Subject"] = assunto
-        email["From"] = remetente
-        email["To"] = destinatario
+    email = EmailMessage()
+    email["Subject"] = assunto
+    email["From"] = remetente
+    email["To"] = destinatario
+    email.set_content(mensagem)
 
-        with smtplib.SMTP(servidor, porta, timeout=20) as smtp:
-            smtp.starttls()
-            smtp.login(usuario, senha)
-            smtp.send_message(email)
+    try:
+        with smtplib.SMTP(
+            smtp_host,
+            smtp_port,
+            timeout=20
+        ) as servidor:
+            servidor.starttls()
+            servidor.login(
+                smtp_user,
+                smtp_password
+            )
+            servidor.send_message(email)
 
         return True
 
     except Exception:
-        app.logger.exception("Falha ao enviar e-mail")
+        app.logger.exception(
+            "Falha no envio de e-mail."
+        )
         return False
 
 
 # ------------------------------------------------------------
-# FUNÇÕES DE APOIO
+# INTERFACE HTML
 # ------------------------------------------------------------
-
-def utc_now():
-    return datetime.utcnow()
-
-
-def format_money(valor):
-    try:
-        valor = float(valor or 0)
-    except (ValueError, TypeError):
-        valor = 0
-
-    return (
-        "R$ "
-        + f"{valor:,.2f}".replace(",", "X")
-        .replace(".", ",").replace("X", ".")
-    )
-
-
-def safe_html(valor):
-    return str(escape(str(valor if valor is not None else "")))
-
-
-def password_serializer():
-    return URLSafeTimedSerializer(app.config["SECRET_KEY"])
-
 
 def page(titulo, conteudo):
     usuario = current_user()
 
-    nome = safe_html(usuario.name) if usuario else "Visitante"
     links = ""
 
     if usuario:
-        links = """
-        <a href="/painel">Painel</a>
-        <a href="/leads">Leads</a>
+        links = f"""
+        <a href="{url_for('dashboard')}">Painel</a>
+        <a href="{url_for('leads')}">Leads</a>
         """
 
-        if usuario.role == ROLE_MASTER:
-            links += """
-            <a href="/empresas">Empresas</a>
-            <a href="/usuarios">Usuários</a>
-            <a href="/auditoria">Auditoria</a>
+        if usuario.role in [ROLE_MASTER, ROLE_ADMIN]:
+            links += f"""
+            <a href="{url_for('companies')}">Empresas</a>
+            <a href="{url_for('users')}">Usuários</a>
+            <a href="{url_for('contracts')}">Contratos</a>
+            <a href="{url_for('finance')}">Financeiro</a>
             """
 
-        links += """
-        <a href="/contratos">Contratos</a>
-        <a href="/financeiro">Financeiro</a>
-        <a href="/sair">Sair</a>
+        if usuario.role == ROLE_MASTER:
+            links += f"""
+            <a href="{url_for('audit_page')}">Auditoria</a>
+            """
+
+        links += f"""
+        <a href="{url_for('change_password')}">Alterar senha</a>
+        <a href="{url_for('logout')}">Sair</a>
         """
 
     mensagens = ""
-    for categoria, mensagem in session.pop("_flashes", []):
+
+    for categoria, mensagem in __import__(
+        "flask"
+    ).get_flashed_messages(with_categories=True):
         mensagens += (
-            f'<div class="alert">{safe_html(mensagem)}</div>'
+            f'<div class="flash {safe_html(categoria)}">'
+            f'{safe_html(mensagem)}</div>'
         )
 
     return f"""
     <!DOCTYPE html>
-    <html lang="pt-br">
+    <html lang="pt-BR">
     <head>
       <meta charset="UTF-8">
       <meta name="viewport"
             content="width=device-width, initial-scale=1">
+
+      <meta name="theme-color" content="#101a2d">
+      <meta name="description"
+            content="Vértika Lead Hunter">
+
+      <link rel="manifest"
+            href="{url_for('pwa_manifest')}">
+
       <title>{safe_html(titulo)} | Vértika Lead Hunter</title>
+
       <style>
-        * {{ box-sizing: border-box; }}
+        * {{
+          box-sizing: border-box;
+        }}
+
         body {{
           margin: 0;
+          padding: 0;
           background: #080d18;
-          color: #f2f5fa;
+          color: #e9eef8;
           font-family: Arial, sans-serif;
+          font-size: 15px;
         }}
+
         header {{
           background: #101a2d;
-          padding: 18px;
-          border-bottom: 1px solid #263957;
+          border-bottom: 1px solid #243653;
+          padding: 16px 22px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
         }}
-        header strong {{ color: #56b9ff; }}
+
+        header h1 {{
+          margin: 0;
+          font-size: 20px;
+          color: #69b7ff;
+        }}
+
         nav {{
           display: flex;
           flex-wrap: wrap;
-          gap: 14px;
-          margin-top: 14px;
+          gap: 8px;
         }}
-        a {{ color: #72c6ff; text-decoration: none; }}
-        a:hover {{ text-decoration: underline; }}
+
+        nav a {{
+          color: #dce8f8;
+          text-decoration: none;
+          padding: 8px 10px;
+          border-radius: 7px;
+          background: #1a2942;
+          font-size: 13px;
+        }}
+
+        nav a:hover {{
+          background: #25466f;
+        }}
+
         main {{
           width: min(1200px, 94%);
-          margin: 24px auto;
+          margin: 25px auto;
         }}
-        .panel, .card {{
-          background: #111c30;
-          border: 1px solid #263957;
-          border-radius: 13px;
-          padding: 18px;
-          margin-bottom: 16px;
+
+        h2 {{
+          color: #77bdff;
         }}
+
+        .panel {{
+          background: #111d31;
+          border: 1px solid #263b5b;
+          border-radius: 12px;
+          padding: 20px;
+          margin-bottom: 18px;
+          overflow-x: auto;
+        }}
+
         .grid {{
           display: grid;
-          grid-template-columns: repeat(auto-fit,minmax(190px,1fr));
+          grid-template-columns:
+            repeat(auto-fit, minmax(180px, 1fr));
           gap: 14px;
         }}
+
         .metric {{
-          font-size: 25px;
-          font-weight: bold;
-          color: #63c1ff;
+          background: #162640;
+          border: 1px solid #2c4568;
+          padding: 18px;
+          border-radius: 10px;
+        }}
+
+        .metric strong {{
+          display: block;
+          font-size: 26px;
+          color: #70bbff;
           margin-top: 8px;
         }}
+
+        label {{
+          display: block;
+          margin-top: 13px;
+          margin-bottom: 6px;
+          font-weight: bold;
+        }}
+
         input, select, textarea {{
           width: 100%;
-          padding: 12px;
-          margin: 7px 0 14px;
-          background: #0a1323;
-          border: 1px solid #354b6b;
+          padding: 11px;
+          border-radius: 7px;
+          border: 1px solid #344d70;
+          background: #091426;
           color: white;
-          border-radius: 8px;
+          font-size: 15px;
         }}
+
+        textarea {{
+          min-height: 100px;
+          resize: vertical;
+        }}
+
+        input[type="checkbox"] {{
+          width: auto;
+          margin-right: 7px;
+        }}
+
         button, .btn {{
           display: inline-block;
-          padding: 11px 16px;
-          background: #087fc4;
-          color: white;
           border: 0;
-          border-radius: 8px;
+          background: #1675d1;
+          color: white;
+          padding: 11px 16px;
+          border-radius: 7px;
           cursor: pointer;
-          margin: 4px 2px;
+          text-decoration: none;
+          margin-top: 14px;
+          font-size: 14px;
         }}
-        button:hover, .btn:hover {{ background: #09669c; }}
+
+        button:hover, .btn:hover {{
+          background: #258ce9;
+        }}
+
         table {{
           width: 100%;
           border-collapse: collapse;
           min-width: 650px;
         }}
+
         th, td {{
           padding: 11px;
-          border-bottom: 1px solid #293b55;
           text-align: left;
+          border-bottom: 1px solid #263b5b;
         }}
-        th {{ color: #72c6ff; }}
-        .table-wrap {{ overflow-x: auto; }}
-        .alert {{
+
+        th {{
+          color: #83c4ff;
+          background: #162640;
+        }}
+
+        .flash {{
+          background: #263b5b;
           padding: 12px;
-          background: #263957;
-          border-radius: 8px;
           margin-bottom: 12px;
+          border-radius: 7px;
         }}
-        .muted {{ color: #aab8ca; }}
-        .danger {{ color: #ff9292; }}
-        @media(max-width:600px) {{
-          header {{ padding: 14px; }}
-          main {{ width: 96%; }}
-          .panel, .card {{ padding: 13px; }}
+
+        .flash.error {{
+          background: #612d36;
+        }}
+
+        .flash.success {{
+          background: #174b3d;
+        }}
+
+        .muted {{
+          color: #a9b8cc;
+        }}
+
+        .login-box {{
+          max-width: 440px;
+          margin: 50px auto;
+        }}
+
+        .password-wrap {{
+          position: relative;
+        }}
+
+        .password-wrap input {{
+          padding-right: 65px;
+        }}
+
+        .password-wrap button {{
+          position: absolute;
+          right: 5px;
+          top: -7px;
+          padding: 7px;
+          background: transparent;
+          color: #9dcfff;
+        }}
+
+        footer {{
+          text-align: center;
+          color: #7f91aa;
+          padding: 25px;
+          font-size: 12px;
+        }}
+
+        @media(max-width: 600px) {{
+          header {{
+            align-items: flex-start;
+            flex-direction: column;
+          }}
+
+          nav {{
+            width: 100%;
+          }}
+
+          nav a {{
+            font-size: 12px;
+          }}
+
+          .panel {{
+            padding: 14px;
+          }}
         }}
       </style>
     </head>
+
     <body>
+
       <header>
-        <strong>VÉRTIKA | LEAD HUNTER</strong>
-        <div class="muted">Inteligência & Tecnologia</div>
-        <nav>{links}</nav>
+        <h1>VÉRTIKA LEAD HUNTER</h1>
+        <nav>
+          {links}
+        </nav>
       </header>
+
       <main>
-        <h2>{safe_html(titulo)}</h2>
         {mensagens}
+        <h2>{safe_html(titulo)}</h2>
         {conteudo}
       </main>
+
+      <footer>
+        {BRAND_NAME} · {APP_NAME}
+      </footer>
+
+      <script>
+        function togglePassword(id, button) {{
+          const campo = document.getElementById(id);
+
+          if (!campo) return;
+
+          if (campo.type === "password") {{
+            campo.type = "text";
+            button.textContent = "Ocultar";
+          }} else {{
+            campo.type = "password";
+            button.textContent = "Mostrar";
+          }}
+        }}
+
+        if ("serviceWorker" in navigator) {{
+          window.addEventListener("load", function() {{
+            navigator.serviceWorker.register(
+              "/service-worker.js"
+            ).catch(function(error) {{
+              console.error(
+                "Falha ao registrar service worker:",
+                error
+              );
+            }});
+          }});
+        }}
+      </script>
+
     </body>
     </html>
     """
 
 
 # ------------------------------------------------------------
-# PÁGINA PÚBLICA
+# PÁGINA INICIAL
 # ------------------------------------------------------------
 
 @app.route("/")
 def home():
-    conteudo = """
-    <section class="panel">
-      <h2>Encontre novas possibilidades para seus contratos.</h2>
-      <p>
-        Demonstre seu interesse em uma análise de contrato,
-        financiamento, empréstimo ou possibilidade de negociação.
-      </p>
+    if current_user():
+        return redirect(url_for("dashboard"))
+
+    conteudo = f"""
+    <section class="panel login-box">
+      <h3>Vértika Lead Hunter</h3>
+
       <p class="muted">
-        O envio do formulário não garante redução de juros,
-        aprovação de crédito ou resultado jurídico.
+        Plataforma inteligente de captação e gestão de leads.
       </p>
-      <a class="btn" href="/interesse">Quero demonstrar interesse</a>
-      <a class="btn" href="/login">Acesso à plataforma</a>
+
+      <a class="btn" href="{url_for('login')}">
+        Acessar plataforma
+      </a>
+
+      <a class="btn" href="{url_for('public_interest')}">
+        Tenho interesse
+      </a>
     </section>
     """
-    return page("Página inicial", conteudo)
+
+    return page("Bem-vindo", conteudo)
 
 
 # ------------------------------------------------------------
@@ -912,104 +1138,183 @@ def home():
 # ------------------------------------------------------------
 
 @app.route("/interesse", methods=["GET", "POST"])
-def interest():
+def public_interest():
+
     if request.method == "POST":
-        nome = request.form.get("nome", "").strip()
-        telefone = request.form.get("telefone", "").strip()
-        email = request.form.get("email", "").strip().lower()
-        modalidade = request.form.get("modalidade", "").strip()
-        descricao = request.form.get("descricao", "").strip()
+        nome = clean_text(
+            request.form.get("nome"),
+            180
+        )
 
-        consentimento = request.form.get("consent_contact") == "on"
-        compartilhamento = request.form.get("consent_share") == "on"
+        telefone = normalize_phone(
+            request.form.get("telefone")
+        )
 
-        if not nome or not telefone or not consentimento:
-            flash("Preencha nome, telefone e aceite o contato.")
-            return redirect(url_for("interest"))
+        email = clean_text(
+            request.form.get("email"),
+            180
+        ).lower()
 
-        if modalidade not in [
-            "Veículo", "Imóvel", "Empréstimo pessoal",
-            "Consignado", "Empresarial", "Outro"
-        ]:
-            modalidade = "Outro"
+        modalidade = clean_text(
+            request.form.get("modalidade"),
+            80
+        )
 
-        existente = Lead.query.filter(
-            Lead.phone == telefone
+        descricao = clean_text(
+            request.form.get("descricao"),
+            2000
+        )
+
+        consent_contact = (
+            request.form.get("consent_contact") == "on"
+        )
+
+        consent_share = (
+            request.form.get("consent_share") == "on"
+        )
+
+        if not nome or not telefone:
+            flash(
+                "Informe seu nome e telefone.",
+                "error"
+            )
+
+            return redirect(url_for("public_interest"))
+
+        if not consent_contact:
+            flash(
+                "É necessário autorizar o contato para enviar.",
+                "error"
+            )
+
+            return redirect(url_for("public_interest"))
+
+        if modalidade and modalidade not in LEAD_MODALITIES:
+            flash(
+                "Modalidade inválida.",
+                "error"
+            )
+
+            return redirect(url_for("public_interest"))
+
+        duplicado = Lead.query.filter(
+            Lead.phone == telefone,
+            Lead.company_id.is_(None)
         ).first()
 
-        if existente:
-            flash("Já recebemos um cadastro com esse telefone.")
-            return redirect(url_for("home"))
+        if duplicado:
+            flash(
+                "Já recebemos um cadastro com esse telefone.",
+                "error"
+            )
+
+            return redirect(url_for("public_interest"))
 
         lead = Lead(
+            company_id=None,
+            assigned_user_id=None,
             name=nome,
             phone=telefone,
             email=email,
             modality=modalidade,
-            notes=descricao,
+            interest=descricao,
             status="Novo",
-            source="Formulário público",
             consent_contact=True,
-            consent_share=compartilhamento,
-            company_id=None
+            consent_share=consent_share,
+            consent_at=utc_now(),
+            source="Formulário público"
         )
 
         db.session.add(lead)
         db.session.commit()
 
-        audit("Novo lead recebido pelo formulário público")
-        flash("Recebemos seu interesse. Obrigado!")
+        audit(
+            "Novo lead recebido pelo formulário público"
+        )
+
+        flash(
+            "Recebemos seu interesse. Obrigado!",
+            "success"
+        )
+
         return redirect(url_for("home"))
 
-    conteudo = """
+    opcoes = "".join(
+        f'<option value="{safe_html(item)}">'
+        f'{safe_html(item)}</option>'
+        for item in LEAD_MODALITIES
+    )
+
+    conteudo = f"""
     <section class="panel">
+      <h3>Conheça nossas soluções</h3>
+
+      <p>
+        Preencha os dados para que nossa equipe possa
+        entender seu interesse.
+      </p>
+
       <form method="POST">
-        <input type="hidden" name="csrf_token"
-               value="{{ csrf_token }}">
+
+        <input type="hidden"
+               name="csrf_token"
+               value="{generate_csrf()}">
+
         <label>Nome completo</label>
-        <input name="nome" required maxlength="150">
+        <input name="nome"
+               maxlength="180"
+               required>
 
         <label>Telefone / WhatsApp</label>
-        <input name="telefone" required maxlength="30">
+        <input name="telefone"
+               type="tel"
+               maxlength="30"
+               required>
 
         <label>E-mail</label>
-        <input name="email" type="email" maxlength="150">
+        <input name="email"
+               type="email"
+               maxlength="180">
 
         <label>Tipo de contrato</label>
-        <select name="modalidade" required>
+        <select name="modalidade">
           <option value="">Selecione</option>
-          <option>Veículo</option>
-          <option>Imóvel</option>
-          <option>Empréstimo pessoal</option>
-          <option>Consignado</option>
-          <option>Empresarial</option>
-          <option>Outro</option>
+          {opcoes}
         </select>
 
-        <label>Conte um pouco sobre o que procura</label>
-        <textarea name="descricao" rows="4"
+        <label>Conte um pouco sobre seu interesse</label>
+        <textarea name="descricao"
                   maxlength="2000"></textarea>
 
-        <label>
-          <input type="checkbox" name="consent_contact"
-                 required style="width:auto">
-          Autorizo o contato sobre esta solicitação.
-        </label>
+        <p>
+          <label>
+            <input type="checkbox"
+                   name="consent_contact"
+                   required>
+            Autorizo o contato da equipe Vértika
+            sobre minha solicitação.
+          </label>
+        </p>
 
-        <label>
-          <input type="checkbox" name="consent_share"
-                 style="width:auto">
-          Autorizo o compartilhamento dos meus dados com
-          empresas parceiras, conforme a finalidade informada.
-        </label>
+        <p>
+          <label>
+            <input type="checkbox"
+                   name="consent_share">
+            Autorizo o compartilhamento dos meus dados
+            com empresas parceiras para atendimento
+            da minha solicitação.
+          </label>
+        </p>
 
-        <button type="submit">Enviar interesse</button>
+        <button type="submit">
+          Enviar solicitação
+        </button>
+
       </form>
     </section>
     """
-    return page("Demonstrar interesse", conteudo.replace(
-        "{{ csrf_token }}", generate_csrf()
-    ))
+
+    return page("Tenho interesse", conteudo)
 
 
 # ------------------------------------------------------------
@@ -1018,54 +1323,95 @@ def interest():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
+
     if current_user():
         return redirect(url_for("dashboard"))
 
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
+        email = clean_text(
+            request.form.get("email"),
+            180
+        ).lower()
+
         senha = request.form.get("senha", "")
 
         usuario = User.query.filter(
             func.lower(User.email) == email,
-            User.active == True
+            User.active.is_(True)
         ).first()
 
-        if usuario and check_password_hash(usuario.password_hash, senha):
+        if (
+            not usuario
+            or not check_password_hash(
+                usuario.password_hash,
+                senha
+            )
+        ):
+            flash(
+                "Usuário ou senha inválidos.",
+                "error"
+            )
+
+        else:
             session.clear()
+
             session["user_id"] = usuario.id
-            usuario.last_login = utc_now()
-            db.session.commit()
+            session.permanent = True
+
             audit("Login realizado")
+
             return redirect(url_for("dashboard"))
 
-        flash("E-mail ou senha inválidos ou usuário inativo.")
+    conteudo = f"""
+    <section class="panel login-box">
 
-    conteudo = """
-    <section class="panel">
+      <h3>Acesso à plataforma</h3>
+
       <form method="POST">
-        <input type="hidden" name="csrf_token"
-               value="TOKEN">
+
+        <input type="hidden"
+               name="csrf_token"
+               value="{generate_csrf()}">
+
         <label>E-mail</label>
-        <input name="email" type="email" required
-               autocomplete="username">
+        <input type="email"
+               name="email"
+               autocomplete="username"
+               required>
+
         <label>Senha</label>
-        <div style="display:flex;gap:8px">
-          <input id="senha" name="senha" type="password"
-                 required autocomplete="current-password">
+
+        <div class="password-wrap">
+          <input id="senha_login"
+                 type="password"
+                 name="senha"
+                 autocomplete="current-password"
+                 required>
+
           <button type="button"
-                  onclick="const s=document.getElementById('senha');
-                  s.type=s.type==='password'?'text':'password'">
-            ◉
+                  onclick="togglePassword(
+                    'senha_login', this
+                  )">
+            Mostrar
           </button>
         </div>
-        <button type="submit">Entrar</button>
+
+        <button type="submit">
+          Entrar
+        </button>
+
       </form>
-      <p><a href="/esqueci-senha">Esqueci minha senha</a></p>
+
+      <p>
+        <a href="{url_for('forgot_password')}">
+          Esqueci minha senha
+        </a>
+      </p>
+
     </section>
     """
-    return page("Acesso à plataforma", conteudo.replace(
-        "TOKEN", generate_csrf()
-    ))
+
+    return page("Login", conteudo)
 
 
 # ------------------------------------------------------------
@@ -1076,121 +1422,227 @@ def login():
 @login_required
 def logout():
     session.clear()
-    flash("Você saiu da plataforma.")
+
+    flash(
+        "Você saiu da plataforma.",
+        "success"
+    )
+
     return redirect(url_for("login"))
 
 
 # ------------------------------------------------------------
-# RECUPERAÇÃO DE SENHA
+# ESQUECI MINHA SENHA
 # ------------------------------------------------------------
 
 @app.route("/esqueci-senha", methods=["GET", "POST"])
-def forgot():
+def forgot_password():
+
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
+        email = clean_text(
+            request.form.get("email"),
+            180
+        ).lower()
 
         usuario = User.query.filter(
             func.lower(User.email) == email,
-            User.active == True
+            User.active.is_(True)
         ).first()
 
-        # A mensagem é igual para evitar revelar se um e-mail existe.
         if usuario:
             token = password_serializer().dumps(
-                usuario.email, salt="password-reset"
-            )
-            link = request.url_root.rstrip("/") + url_for(
-                "reset_password", token=token
+                usuario.id,
+                salt="password-reset"
             )
 
-            mensagem = (
-                "Recebemos uma solicitação para redefinir sua senha.\n\n"
-                f"Acesse este link em até 30 minutos:\n{link}\n\n"
-                "Se você não solicitou, ignore esta mensagem."
+            link = url_for(
+                "reset_password",
+                token=token,
+                _external=True
             )
+
+            mensagem = f"""
+Olá, {usuario.name}.
+
+Recebemos uma solicitação de recuperação de senha.
+
+Acesse o link abaixo para cadastrar uma nova senha:
+
+{link}
+
+O link expira em 30 minutos.
+
+Se você não solicitou esta alteração, ignore esta mensagem.
+"""
 
             send_email(
                 usuario.email,
-                "Redefinição de senha — Vértika Lead Hunter",
+                "Recuperação de senha - Vértika Lead Hunter",
                 mensagem
             )
 
         flash(
-            "Se o e-mail estiver cadastrado, enviaremos "
-            "as instruções de recuperação."
+            "Se o e-mail estiver cadastrado, "
+            "você receberá as instruções de recuperação.",
+            "success"
         )
+
         return redirect(url_for("login"))
 
-    conteudo = """
-    <section class="panel">
+    conteudo = f"""
+    <section class="panel login-box">
+
       <form method="POST">
-        <input type="hidden" name="csrf_token" value="TOKEN">
-        <label>Informe seu e-mail cadastrado</label>
-        <input type="email" name="email" required>
-        <button type="submit">Enviar instruções</button>
+
+        <input type="hidden"
+               name="csrf_token"
+               value="{generate_csrf()}">
+
+        <label>E-mail cadastrado</label>
+
+        <input type="email"
+               name="email"
+               required>
+
+        <button type="submit">
+          Enviar recuperação
+        </button>
+
       </form>
+
     </section>
     """
-    return page("Recuperar senha", conteudo.replace(
-        "TOKEN", generate_csrf()
-    ))
+
+    return page("Recuperar senha", conteudo)
 
 
-@app.route("/redefinir-senha/<token>", methods=["GET", "POST"])
+# ------------------------------------------------------------
+# REDEFINIR SENHA
+# ------------------------------------------------------------
+
+@app.route(
+    "/redefinir-senha/<token>",
+    methods=["GET", "POST"]
+)
 def reset_password(token):
+
     try:
-        email = password_serializer().loads(
+        user_id = password_serializer().loads(
             token,
             salt="password-reset",
             max_age=1800
         )
+
     except SignatureExpired:
-        flash("Este link expirou. Solicite uma nova recuperação.")
-        return redirect(url_for("forgot"))
+        flash(
+            "O link expirou. Solicite uma nova recuperação.",
+            "error"
+        )
+
+        return redirect(url_for("forgot_password"))
+
     except BadSignature:
-        flash("Link inválido.")
-        return redirect(url_for("forgot"))
+        flash(
+            "Link de recuperação inválido.",
+            "error"
+        )
 
-    usuario = User.query.filter(
-        func.lower(User.email) == email.lower(),
-        User.active == True
-    ).first()
+        return redirect(url_for("forgot_password"))
 
-    if not usuario:
-        flash("Usuário não encontrado ou inativo.")
-        return redirect(url_for("forgot"))
+    usuario = db.session.get(User, user_id)
+
+    if not usuario or not usuario.active:
+        flash(
+            "Usuário não encontrado ou bloqueado.",
+            "error"
+        )
+
+        return redirect(url_for("login"))
 
     if request.method == "POST":
-        senha = request.form.get("senha", "")
-        confirmacao = request.form.get("confirmacao", "")
+        nova_senha = request.form.get(
+            "nova_senha",
+            ""
+        )
 
-        if len(senha) < 10:
-            flash("A senha precisa ter pelo menos 10 caracteres.")
-        elif senha != confirmacao:
-            flash("As senhas não conferem.")
+        confirmar = request.form.get(
+            "confirmar",
+            ""
+        )
+
+        if len(nova_senha) < 10:
+            flash(
+                "A senha deve ter pelo menos 10 caracteres.",
+                "error"
+            )
+
+        elif nova_senha != confirmar:
+            flash(
+                "As senhas não conferem.",
+                "error"
+            )
+
         else:
-            usuario.password_hash = generate_password_hash(senha)
+            usuario.password_hash = generate_password_hash(
+                nova_senha
+            )
+
             db.session.commit()
-            audit("Senha redefinida por recuperação")
-            flash("Senha alterada. Faça seu login.")
+
+            audit(
+                "Senha redefinida por recuperação"
+            )
+
+            flash(
+                "Senha alterada. Faça login novamente.",
+                "success"
+            )
+
             return redirect(url_for("login"))
 
-    conteudo = """
-    <section class="panel">
+    conteudo = f"""
+    <section class="panel login-box">
+
       <form method="POST">
-        <input type="hidden" name="csrf_token" value="TOKEN">
-        <label>Nova senha (mínimo 10 caracteres)</label>
-        <input type="password" name="senha" minlength="10" required>
-        <label>Confirme a nova senha</label>
-        <input type="password" name="confirmacao"
-               minlength="10" required>
-        <button type="submit">Salvar nova senha</button>
+
+        <input type="hidden"
+               name="csrf_token"
+               value="{generate_csrf()}">
+
+        <label>Nova senha</label>
+
+        <div class="password-wrap">
+          <input id="nova_senha"
+                 type="password"
+                 name="nova_senha"
+                 minlength="10"
+                 required>
+
+          <button type="button"
+                  onclick="togglePassword(
+                    'nova_senha', this
+                  )">
+            Mostrar
+          </button>
+        </div>
+
+        <label>Confirmar senha</label>
+
+        <input type="password"
+               name="confirmar"
+               minlength="10"
+               required>
+
+        <button type="submit">
+          Salvar nova senha
+        </button>
+
       </form>
+
     </section>
     """
-    return page("Criar nova senha", conteudo.replace(
-        "TOKEN", generate_csrf()
-    ))
+
+    return page("Nova senha", conteudo)
 
 
 # ------------------------------------------------------------
@@ -1200,60 +1652,119 @@ def reset_password(token):
 @app.route("/painel")
 @login_required
 def dashboard():
+
     usuario = current_user()
+
     consulta = visible_leads_query()
 
-    total = consulta.count()
-    novos = consulta.filter_by(status="Novo").count()
-    contato = consulta.filter_by(status="Em contato").count()
-    convertidos = consulta.filter_by(status="Convertido").count()
+    total_leads = consulta.count()
+
+    novos = consulta.filter(
+        Lead.status == "Novo"
+    ).count()
+
+    contato = consulta.filter(
+        Lead.status == "Em contato"
+    ).count()
+
+    qualificados = consulta.filter(
+        Lead.status == "Qualificado"
+    ).count()
+
+    propostas = consulta.filter(
+        Lead.status == "Proposta"
+    ).count()
+
+    convertidos = consulta.filter(
+        Lead.status == "Convertido"
+    ).count()
+
+    perdidos = consulta.filter(
+        Lead.status == "Perdido"
+    ).count()
 
     if usuario.role == ROLE_MASTER:
-        empresas = Company.query.count()
-        usuarios = User.query.filter_by(active=True).count()
+        total_empresas = Company.query.count()
+        total_usuarios = User.query.count()
+
     else:
-        empresas = 1 if usuario.company_id else 0
-        usuarios = User.query.filter_by(
-            company_id=usuario.company_id,
-            active=True
+        total_empresas = 1 if usuario.company_id else 0
+
+        total_usuarios = User.query.filter_by(
+            company_id=usuario.company_id
         ).count()
 
     conteudo = f"""
-    <div class="grid">
-      <div class="card">
-        <div class="muted">Total de leads</div>
-        <div class="metric">{total}</div>
+    <section class="grid">
+
+      <div class="metric">
+        Total de leads
+        <strong>{total_leads}</strong>
       </div>
-      <div class="card">
-        <div class="muted">Novos</div>
-        <div class="metric">{novos}</div>
+
+      <div class="metric">
+        Novos
+        <strong>{novos}</strong>
       </div>
-      <div class="card">
-        <div class="muted">Em contato</div>
-        <div class="metric">{contato}</div>
+
+      <div class="metric">
+        Em contato
+        <strong>{contato}</strong>
       </div>
-      <div class="card">
-        <div class="muted">Convertidos</div>
-        <div class="metric">{convertidos}</div>
+
+      <div class="metric">
+        Qualificados
+        <strong>{qualificados}</strong>
       </div>
-      <div class="card">
-        <div class="muted">Empresas</div>
-        <div class="metric">{empresas}</div>
+
+      <div class="metric">
+        Propostas
+        <strong>{propostas}</strong>
       </div>
-      <div class="card">
-        <div class="muted">Usuários ativos</div>
-        <div class="metric">{usuarios}</div>
+
+      <div class="metric">
+        Convertidos
+        <strong>{convertidos}</strong>
       </div>
-    </div>
-    <section class="panel">
-      <h3>Visão geral</h3>
-      <p>Os indicadores são calculados a partir dos registros
-      disponíveis no banco de dados e respeitam as permissões
-      do seu perfil.</p>
-      <a class="btn" href="/leads">Acessar leads</a>
+
+      <div class="metric">
+        Perdidos
+        <strong>{perdidos}</strong>
+      </div>
+
+      <div class="metric">
+        Usuários
+        <strong>{total_usuarios}</strong>
+      </div>
+
+      <div class="metric">
+        Empresas
+        <strong>{total_empresas}</strong>
+      </div>
+
     </section>
+
+    <section class="panel">
+      <h3>Resumo da operação</h3>
+
+      <p>
+        Olá, {safe_html(usuario.name)}.
+      </p>
+
+      <p class="muted">
+        Perfil: {safe_html(usuario.role)}
+      </p>
+
+      <a class="btn"
+         href="{url_for('leads')}">
+        Acessar leads
+      </a>
+    </section>
+
     <script>
-      setTimeout(() => location.reload(), 60000);
+      setTimeout(function() {{
+        window.location.reload();
+      }}, 60000);
     </script>
     """
 
@@ -1262,234 +1773,258 @@ def dashboard():
 
 # ============================================================
 # FIM DA PARTE 2/4
-# A PARTE 3 DEVE SER COLADA ABAIXO DESTE BLOCO.
-# NÃO COLOQUE app.run AINDA.
+# A PARTE 3 CONTINUA NO MESMO ARQUIVO.
 # ============================================================
 # ============================================================
-# VÉRTIKA LEAD HUNTER — PARTE 3/4
-# Cole abaixo da PARTE 2
+# VÉRTIKA LEAD HUNTER
+# PARTE 3/4 — LEADS, EMPRESAS, USUÁRIOS E FINANCEIRO
 # ============================================================
-
-import csv
-import io
-from functools import wraps
-from flask import send_file
-from sqlalchemy import inspect as sqlalchemy_inspect
 
 
 # ------------------------------------------------------------
-# FUNÇÕES AUXILIARES DE COMPATIBILIDADE
+# FUNÇÕES AUXILIARES DE PERMISSÃO E DADOS
 # ------------------------------------------------------------
 
 def lh_columns(model):
-    """Retorna os campos existentes no modelo."""
-    return {column.key for column in sqlalchemy_inspect(model).columns}
+    return {
+        column.name
+        for column in inspect(model).columns
+    }
 
 
-def lh_set(obj, possibilities, value):
-    """Preenche o primeiro campo disponível no modelo."""
-    for field in possibilities:
-        if hasattr(obj, field):
-            setattr(obj, field, value)
-            return field
-    return None
+def lh_set(obj, possible_names, value):
+    for name in possible_names:
+        if hasattr(obj, name):
+            setattr(obj, name, value)
+            return True
+    return False
 
 
-def lh_value(obj, possibilities, default=""):
-    """Lê o primeiro campo existente."""
-    for field in possibilities:
-        if hasattr(obj, field):
-            value = getattr(obj, field)
+def lh_value(obj, possible_names, default=""):
+    for name in possible_names:
+        if hasattr(obj, name):
+            value = getattr(obj, name)
             if value is not None:
                 return value
     return default
 
 
-def lh_company_id():
-    usuario = current_user()
-    return usuario.company_id if usuario else None
-
-
-def lh_is_master():
-    usuario = current_user()
-    return bool(usuario and usuario.role == ROLE_MASTER)
-
-
-def lh_can_manage_users():
-    usuario = current_user()
-    return bool(
-        usuario and usuario.role in [ROLE_MASTER, ROLE_ADMIN]
-    )
-
-
 def lh_check_company(company_id):
-    """Impede acesso a registros de outra empresa."""
-    if lh_is_master():
+    usuario = current_user()
+
+    if not usuario:
+        return False
+
+    if usuario.role == ROLE_MASTER:
         return True
 
-    return company_id == lh_company_id()
+    return usuario.company_id == company_id
+
+
+def lh_forbidden(error=None):
+    return (
+        page(
+            "Acesso negado",
+            """
+            <section class="panel">
+              <h3>Você não tem permissão para acessar este recurso.</h3>
+              <a class="btn" href="/painel">Voltar ao painel</a>
+            </section>
+            """
+        ),
+        403
+    )
 
 
 def lh_safe_filename(nome):
-    nome = "".join(
-        c for c in str(nome)
-        if c.isalnum() or c in ("-", "_")
-    )
-    return nome[:60] or "exportacao"
+    nome = clean_text(nome, 100)
+
+    return "".join(
+        char for char in nome
+        if char.isalnum() or char in "-_"
+    ) or "exportacao"
 
 
 def lh_csv_safe(value):
-    """Evita execução de fórmulas ao abrir CSV em planilhas."""
-    value = "" if value is None else str(value)
+    texto = str(value if value is not None else "")
 
-    if value.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return "'" + value
+    if texto.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + texto
 
-    return value
-
-
-def lh_lead_assignment(lead):
-    return lh_value(
-        lead,
-        ["assigned_user_id", "assigned_to", "user_id"],
-        None
-    )
+    return texto
 
 
-def lh_set_lead_assignment(lead, user_id):
-    return lh_set(
-        lead,
-        ["assigned_user_id", "assigned_to", "user_id"],
-        user_id
-    )
-
-
-def lh_lead_company(lead):
-    return lh_value(lead, ["company_id"], None)
-
-
-def lh_user_options():
-    usuario = current_user()
-
-    if usuario.role == ROLE_MASTER:
-        return User.query.filter_by(active=True).order_by(User.name).all()
-
+def lh_user_options(company_id):
     return User.query.filter_by(
-        company_id=usuario.company_id,
+        company_id=company_id,
         active=True
-    ).order_by(User.name).all()
+    ).order_by(User.name.asc()).all()
+
+
+def lh_assign_lead(lead, user_id):
+    if not user_id:
+        lead.assigned_user_id = None
+        return True
+
+    usuario = db.session.get(User, user_id)
+
+    if not usuario or not usuario.active:
+        return False
+
+    if usuario.company_id != lead.company_id:
+        return False
+
+    lead.assigned_user_id = usuario.id
+    return True
 
 
 # ------------------------------------------------------------
-# ACESSO NEGADO
-# ------------------------------------------------------------
-
-@app.errorhandler(403)
-def lh_forbidden(error):
-    return page(
-        "Acesso não autorizado",
-        '<section class="panel">'
-        '<p>Você não tem permissão para acessar esta área.</p>'
-        '<a class="btn" href="/painel">Voltar ao painel</a>'
-        '</section>'
-    ), 403
-
-
-# ------------------------------------------------------------
-# LISTA DE LEADS
+# LISTAGEM DE LEADS
 # ------------------------------------------------------------
 
 @app.route("/leads")
 @login_required
 def leads():
+
     consulta = visible_leads_query()
 
-    busca = request.args.get("q", "").strip()
-    status = request.args.get("status", "").strip()
-    modalidade = request.args.get("modalidade", "").strip()
+    busca = clean_text(
+        request.args.get("q"),
+        120
+    )
+
+    status = clean_text(
+        request.args.get("status"),
+        40
+    )
+
+    modalidade = clean_text(
+        request.args.get("modalidade"),
+        80
+    )
 
     if busca:
+        termo = f"%{busca}%"
+
         consulta = consulta.filter(
             or_(
-                Lead.name.ilike(f"%{busca}%"),
-                Lead.phone.ilike(f"%{busca}%"),
-                Lead.email.ilike(f"%{busca}%")
+                Lead.name.ilike(termo),
+                Lead.phone.ilike(termo),
+                Lead.email.ilike(termo)
             )
         )
 
-    if status:
-        consulta = consulta.filter(Lead.status == status)
+    if status in LEAD_STATUSES:
+        consulta = consulta.filter(
+            Lead.status == status
+        )
 
-    if modalidade and hasattr(Lead, "modality"):
-        consulta = consulta.filter(Lead.modality == modalidade)
+    if modalidade in LEAD_MODALITIES:
+        consulta = consulta.filter(
+            Lead.modality == modalidade
+        )
 
-    registros = consulta.order_by(Lead.id.desc()).limit(500).all()
-    usuarios = lh_user_options()
+    registros = consulta.order_by(
+        Lead.created_at.desc()
+    ).limit(500).all()
 
     linhas = ""
 
     for lead in registros:
-        nome = safe_html(lead.name)
-        telefone = safe_html(lead.phone)
-        email = safe_html(lh_value(lead, ["email"]))
-        situacao = safe_html(lead.status)
-        modalidade_texto = safe_html(
-            lh_value(lead, ["modality", "modalidade"])
-        )
-
-        responsavel_id = lh_lead_assignment(lead)
-        responsavel = next(
-            (u.name for u in usuarios if u.id == responsavel_id),
-            "Não atribuído"
-        )
-
         linhas += f"""
         <tr>
           <td>{lead.id}</td>
-          <td>{nome}</td>
-          <td>{telefone}</td>
-          <td>{email}</td>
-          <td>{modalidade_texto}</td>
-          <td>{situacao}</td>
-          <td>{safe_html(responsavel)}</td>
-          <td><a href="/leads/{lead.id}">Abrir</a></td>
+          <td>{safe_html(lead.name)}</td>
+          <td>{safe_html(lead.phone)}</td>
+          <td>{safe_html(lead.modality)}</td>
+          <td>{safe_html(lead.status)}</td>
+          <td>
+            <a class="btn"
+               href="{url_for('lead_detail', lead_id=lead.id)}">
+              Abrir
+            </a>
+          </td>
         </tr>
         """
 
+    if not linhas:
+        linhas = """
+        <tr>
+          <td colspan="6">Nenhum lead encontrado.</td>
+        </tr>
+        """
+
+    status_options = "".join(
+        f'<option value="{safe_html(item)}" '
+        f'{"selected" if item == status else ""}>'
+        f'{safe_html(item)}</option>'
+        for item in LEAD_STATUSES
+    )
+
+    modalidade_options = "".join(
+        f'<option value="{safe_html(item)}" '
+        f'{"selected" if item == modalidade else ""}>'
+        f'{safe_html(item)}</option>'
+        for item in LEAD_MODALITIES
+    )
+
     conteudo = f"""
     <section class="panel">
+
       <form method="GET">
-        <label>Buscar lead</label>
-        <input name="q" value="{safe_html(busca)}"
+
+        <label>Pesquisar</label>
+        <input name="q"
+               value="{safe_html(busca)}"
                placeholder="Nome, telefone ou e-mail">
+
         <label>Status</label>
         <select name="status">
           <option value="">Todos</option>
-          {''.join(
-              f'<option value="{safe_html(s)}" '
-              f'{"selected" if s == status else ""}>'
-              f'{safe_html(s)}</option>'
-              for s in LEAD_STATUSES
-          )}
+          {status_options}
         </select>
+
+        <label>Modalidade</label>
+        <select name="modalidade">
+          <option value="">Todas</option>
+          {modalidade_options}
+        </select>
+
         <button type="submit">Filtrar</button>
-        <a class="btn" href="/leads">Limpar</a>
+
       </form>
-      <p>Total exibido: {len(registros)}</p>
-      <a class="btn" href="/leads/exportar.csv">Exportar CSV</a>
-      <a class="btn" href="/leads/exportar.xlsx">Exportar Excel</a>
-    </section>
-    <section class="panel table-wrap">
+
+      <p>
+        <a class="btn" href="{url_for('export_leads_csv')}">
+          Exportar CSV
+        </a>
+
+        <a class="btn" href="{url_for('export_leads_xlsx')}">
+          Exportar Excel
+        </a>
+      </p>
+
+      <p class="muted">
+        Exibindo até 500 registros.
+      </p>
+
       <table>
         <thead>
           <tr>
-            <th>ID</th><th>Nome</th><th>Telefone</th>
-            <th>E-mail</th><th>Modalidade</th>
-            <th>Status</th><th>Responsável</th><th>Ação</th>
+            <th>ID</th>
+            <th>Nome</th>
+            <th>Telefone</th>
+            <th>Modalidade</th>
+            <th>Status</th>
+            <th>Ação</th>
           </tr>
         </thead>
-        <tbody>{linhas or '<tr><td colspan="8">Nenhum lead encontrado.</td></tr>'}</tbody>
+
+        <tbody>
+          {linhas}
+        </tbody>
       </table>
+
     </section>
     """
 
@@ -1500,126 +2035,268 @@ def leads():
 # DETALHES E EDIÇÃO DE LEAD
 # ------------------------------------------------------------
 
-@app.route("/leads/<int:lead_id>", methods=["GET", "POST"])
+@app.route(
+    "/leads/<int:lead_id>",
+    methods=["GET", "POST"]
+)
 @login_required
 def lead_detail(lead_id):
-    lead = Lead.query.get_or_404(lead_id)
 
-    if not lh_is_master():
-        consulta = visible_leads_query().filter(Lead.id == lead_id)
-        if not consulta.first():
-            return lh_forbidden(None)
+    lead = db.session.get(Lead, lead_id)
 
-    usuarios = lh_user_options()
+    if not lead:
+        abort(404)
+
+    if lead not in visible_leads_query().all():
+        return lh_forbidden()
+
+    usuario_atual = current_user()
 
     if request.method == "POST":
-        lead.name = request.form.get("name", "").strip()
-        lead.phone = request.form.get("phone", "").strip()
 
-        if hasattr(lead, "email"):
-            lead.email = request.form.get("email", "").strip().lower()
+        nome = clean_text(
+            request.form.get("name"),
+            180
+        )
 
-        if hasattr(lead, "notes"):
-            lead.notes = request.form.get("notes", "").strip()
+        telefone = normalize_phone(
+            request.form.get("phone")
+        )
 
-        novo_status = request.form.get("status", "").strip()
+        email = clean_text(
+            request.form.get("email"),
+            180
+        ).lower()
 
-        if novo_status in LEAD_STATUSES:
-            lead.status = novo_status
+        status = clean_text(
+            request.form.get("status"),
+            40
+        )
 
-        nova_modalidade = request.form.get("modality", "").strip()
+        modalidade = clean_text(
+            request.form.get("modality"),
+            80
+        )
 
-        if hasattr(lead, "modality") and nova_modalidade:
-            lead.modality = nova_modalidade
+        interesse = clean_text(
+            request.form.get("interest"),
+            2000
+        )
 
-        responsavel = request.form.get("assigned_user_id", "").strip()
+        if not nome or not telefone:
+            flash(
+                "Nome e telefone são obrigatórios.",
+                "error"
+            )
 
-        if responsavel:
-            try:
-                responsavel_id = int(responsavel)
-            except ValueError:
-                flash("Responsável inválido.")
-                return redirect(url_for("lead_detail", lead_id=lead.id))
+            return redirect(
+                url_for("lead_detail", lead_id=lead.id)
+            )
 
-            usuario_responsavel = User.query.get(responsavel_id)
+        if status not in LEAD_STATUSES:
+            flash("Status inválido.", "error")
+            return redirect(
+                url_for("lead_detail", lead_id=lead.id)
+            )
 
-            if not usuario_responsavel or not usuario_responsavel.active:
-                flash("Colaborador não encontrado ou inativo.")
-                return redirect(url_for("lead_detail", lead_id=lead.id))
+        if modalidade and modalidade not in LEAD_MODALITIES:
+            flash("Modalidade inválida.", "error")
+            return redirect(
+                url_for("lead_detail", lead_id=lead.id)
+            )
 
-            if not lh_is_master() and (
-                usuario_responsavel.company_id != lh_company_id()
-            ):
-                return lh_forbidden(None)
+        lead.name = nome
+        lead.phone = telefone
+        lead.email = email
+        lead.status = status
+        lead.modality = modalidade
+        lead.interest = interesse
+        lead.updated_at = utc_now()
 
-            lh_set_lead_assignment(lead, responsavel_id)
+        if usuario_atual.role in [ROLE_MASTER, ROLE_ADMIN]:
+            responsavel_id = request.form.get(
+                "assigned_user_id",
+                ""
+            )
 
-        else:
-            lh_set_lead_assignment(lead, None)
+            if responsavel_id:
+                try:
+                    responsavel_id = int(responsavel_id)
+                except (ValueError, TypeError):
+                    flash("Responsável inválido.", "error")
+                    return redirect(
+                        url_for("lead_detail", lead_id=lead.id)
+                    )
 
-        db.session.commit()
-        audit(f"Lead {lead.id} atualizado")
-        flash("Lead atualizado com sucesso.")
-        return redirect(url_for("lead_detail", lead_id=lead.id))
+                responsavel = db.session.get(
+                    User,
+                    responsavel_id
+                )
 
-    opcoes_responsaveis = '<option value="">Não atribuído</option>'
+                if (
+                    not responsavel
+                    or not responsavel.active
+                    or responsavel.company_id != lead.company_id
+                ):
+                    flash(
+                        "Responsável deve pertencer à mesma empresa.",
+                        "error"
+                    )
+                    return redirect(
+                        url_for("lead_detail", lead_id=lead.id)
+                    )
 
-    for usuario in usuarios:
+                lead.assigned_user_id = responsavel.id
+
+            else:
+                lead.assigned_user_id = None
+
+        try:
+            db.session.commit()
+
+            audit(
+                f"Lead {lead.id} atualizado"
+            )
+
+            flash(
+                "Lead atualizado com sucesso.",
+                "success"
+            )
+
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Erro ao atualizar lead")
+
+            flash(
+                "Não foi possível atualizar o lead.",
+                "error"
+            )
+
+        return redirect(
+            url_for("lead_detail", lead_id=lead.id)
+        )
+
+    responsaveis = []
+
+    if usuario_atual.role in [ROLE_MASTER, ROLE_ADMIN]:
+        if lead.company_id:
+            responsaveis = lh_user_options(
+                lead.company_id
+            )
+
+    responsavel_options = """
+    <option value="">Sem responsável</option>
+    """
+
+    for responsavel in responsaveis:
         selecionado = (
             "selected"
-            if usuario.id == lh_lead_assignment(lead)
+            if lead.assigned_user_id == responsavel.id
             else ""
         )
-        opcoes_responsaveis += (
-            f'<option value="{usuario.id}" {selecionado}>'
-            f'{safe_html(usuario.name)}</option>'
-        )
 
-    opcoes_status = "".join(
-        f'<option value="{safe_html(s)}" '
-        f'{"selected" if lead.status == s else ""}>'
-        f'{safe_html(s)}</option>'
-        for s in LEAD_STATUSES
+        responsavel_options += f"""
+        <option value="{responsavel.id}" {selecionado}>
+          {safe_html(responsavel.name)}
+        </option>
+        """
+
+    campo_responsavel = ""
+
+    if usuario_atual.role in [ROLE_MASTER, ROLE_ADMIN]:
+        campo_responsavel = f"""
+        <label>Responsável</label>
+        <select name="assigned_user_id">
+          {responsavel_options}
+        </select>
+        """
+
+    status_options = "".join(
+        f'<option value="{safe_html(item)}" '
+        f'{"selected" if lead.status == item else ""}>'
+        f'{safe_html(item)}</option>'
+        for item in LEAD_STATUSES
+    )
+
+    modalidade_options = "".join(
+        f'<option value="{safe_html(item)}" '
+        f'{"selected" if lead.modality == item else ""}>'
+        f'{safe_html(item)}</option>'
+        for item in LEAD_MODALITIES
     )
 
     conteudo = f"""
     <section class="panel">
+
       <form method="POST">
-        <input type="hidden" name="csrf_token"
+
+        <input type="hidden"
+               name="csrf_token"
                value="{generate_csrf()}">
 
         <label>Nome</label>
-        <input name="name" value="{safe_html(lead.name)}" required>
+        <input name="name"
+               maxlength="180"
+               value="{safe_html(lead.name)}"
+               required>
 
         <label>Telefone</label>
-        <input name="phone" value="{safe_html(lead.phone)}" required>
+        <input name="phone"
+               value="{safe_html(lead.phone)}"
+               required>
 
         <label>E-mail</label>
         <input name="email"
-               value="{safe_html(lh_value(lead, ['email']))}">
+               type="email"
+               value="{safe_html(lead.email)}">
 
         <label>Modalidade</label>
-        <input name="modality"
-               value="{safe_html(lh_value(lead, ['modality']))}">
-
-        <label>Status</label>
-        <select name="status">{opcoes_status}</select>
-
-        <label>Responsável</label>
-        <select name="assigned_user_id">
-          {opcoes_responsaveis}
+        <select name="modality">
+          <option value="">Selecione</option>
+          {modalidade_options}
         </select>
 
-        <label>Observações</label>
-        <textarea name="notes" rows="5">{safe_html(lh_value(lead, ['notes']))}</textarea>
+        <label>Interesse / Observações</label>
+        <textarea name="interest">{safe_html(lead.interest)}</textarea>
 
-        <button type="submit">Salvar alterações</button>
-        <a class="btn" href="/leads">Voltar</a>
+        <label>Status</label>
+        <select name="status">
+          {status_options}
+        </select>
+
+        {campo_responsavel}
+
+        <button type="submit">
+          Salvar alterações
+        </button>
+
       </form>
+
+      <p class="muted">
+        Origem: {safe_html(lead.source)}
+      </p>
+
+      <p class="muted">
+        Autorização de contato:
+        {"Sim" if lead.consent_contact else "Não"}
+      </p>
+
+      <p class="muted">
+        Autorização de compartilhamento:
+        {"Sim" if lead.consent_share else "Não"}
+      </p>
+
+      <a class="btn" href="{url_for('leads')}">
+        Voltar aos leads
+      </a>
+
     </section>
     """
 
-    return page(f"Lead #{lead.id}", conteudo)
+    return page(
+        f"Lead #{lead.id}",
+        conteudo
+    )
 
 
 # ------------------------------------------------------------
@@ -1629,14 +2306,24 @@ def lead_detail(lead_id):
 @app.route("/leads/exportar.csv")
 @login_required
 def export_leads_csv():
-    registros = visible_leads_query().order_by(Lead.id.desc()).all()
 
-    arquivo = io.StringIO()
-    escritor = csv.writer(arquivo, delimiter=";")
+    registros = visible_leads_query().order_by(
+        Lead.created_at.desc()
+    ).all()
+
+    saida = io.StringIO()
+    escritor = csv.writer(saida)
 
     escritor.writerow([
-        "ID", "Nome", "Telefone", "E-mail",
-        "Modalidade", "Status", "Origem"
+        "ID",
+        "Nome",
+        "Telefone",
+        "E-mail",
+        "Modalidade",
+        "Status",
+        "Interesse",
+        "Origem",
+        "Data de criação"
     ])
 
     for lead in registros:
@@ -1644,65 +2331,94 @@ def export_leads_csv():
             lh_csv_safe(lead.id),
             lh_csv_safe(lead.name),
             lh_csv_safe(lead.phone),
-            lh_csv_safe(lh_value(lead, ["email"])),
-            lh_csv_safe(lh_value(lead, ["modality"])),
+            lh_csv_safe(lead.email),
+            lh_csv_safe(lead.modality),
             lh_csv_safe(lead.status),
-            lh_csv_safe(lh_value(lead, ["source"]))
+            lh_csv_safe(lead.interest),
+            lh_csv_safe(lead.source),
+            lh_csv_safe(lead.created_at)
         ])
 
     resposta = Response(
-        "\ufeff" + arquivo.getvalue(),
-        mimetype="text/csv; charset=utf-8"
+        "\ufeff" + saida.getvalue(),
+        mimetype="text/csv"
     )
+
     resposta.headers["Content-Disposition"] = (
         "attachment; filename=vertika_leads.csv"
     )
+
+    audit("Exportação de leads em CSV")
+
     return resposta
 
 
 # ------------------------------------------------------------
-# EXPORTAÇÃO XLSX
+# EXPORTAÇÃO EXCEL
 # ------------------------------------------------------------
 
 @app.route("/leads/exportar.xlsx")
 @login_required
 def export_leads_xlsx():
-    from openpyxl import Workbook
 
-    registros = visible_leads_query().order_by(Lead.id.desc()).all()
+    registros = visible_leads_query().order_by(
+        Lead.created_at.desc()
+    ).all()
 
-    planilha = Workbook()
-    aba = planilha.active
-    aba.title = "Leads"
+    arquivo = Workbook()
+    planilha = arquivo.active
+    planilha.title = "Leads"
 
-    aba.append([
-        "ID", "Nome", "Telefone", "E-mail",
-        "Modalidade", "Status", "Origem"
+    planilha.append([
+        "ID",
+        "Nome",
+        "Telefone",
+        "E-mail",
+        "Modalidade",
+        "Status",
+        "Interesse",
+        "Origem",
+        "Data de criação"
     ])
 
     for lead in registros:
-        aba.append([
+        valores = [
             lead.id,
             lead.name,
             lead.phone,
-            lh_value(lead, ["email"]),
-            lh_value(lead, ["modality"]),
+            lead.email,
+            lead.modality,
             lead.status,
-            lh_value(lead, ["source"])
-        ])
+            lead.interest,
+            lead.source,
+            str(lead.created_at or "")
+        ]
 
-    for coluna in aba.columns:
+        linha = []
+
+        for valor in valores:
+            texto = lh_csv_safe(valor)
+            linha.append(texto)
+
+        planilha.append(linha)
+
+    for coluna in planilha.columns:
+        letra = coluna[0].column_letter
         largura = max(
             len(str(celula.value or ""))
             for celula in coluna
         )
-        aba.column_dimensions[coluna[0].column_letter].width = min(
-            largura + 3, 45
+
+        planilha.column_dimensions[letra].width = min(
+            largura + 3,
+            45
         )
 
     memoria = io.BytesIO()
-    planilha.save(memoria)
+    arquivo.save(memoria)
     memoria.seek(0)
+
+    audit("Exportação de leads em Excel")
 
     return send_file(
         memoria,
@@ -1719,172 +2435,239 @@ def export_leads_xlsx():
 # IMPORTAÇÃO CSV E EXCEL
 # ------------------------------------------------------------
 
-@app.route("/leads/importar", methods=["GET", "POST"])
+@app.route(
+    "/leads/importar",
+    methods=["GET", "POST"]
+)
 @login_required
 def import_leads():
+
+    usuario_atual = current_user()
+
     if request.method == "POST":
+
         arquivo = request.files.get("arquivo")
 
         if not arquivo or not arquivo.filename:
-            flash("Selecione um arquivo CSV ou XLSX.")
+            flash("Selecione um arquivo.", "error")
             return redirect(url_for("import_leads"))
 
-        nome = arquivo.filename.lower()
+        extensao = arquivo.filename.rsplit(
+            ".",
+            1
+        )[-1].lower()
+
+        registros = []
 
         try:
-            if nome.endswith(".csv"):
-                conteudo = arquivo.stream.read().decode(
+            if extensao == "csv":
+                conteudo = arquivo.read().decode(
                     "utf-8-sig"
                 )
-                amostra = conteudo[:2048]
-                delimitador = (
-                    ";" if amostra.count(";") > amostra.count(",")
-                    else ","
-                )
-                linhas = list(csv.DictReader(
+
+                amostra = conteudo[:4096]
+
+                try:
+                    dialeto = csv.Sniffer().sniff(
+                        amostra,
+                        delimiters=";,\t"
+                    )
+                except csv.Error:
+                    dialeto = csv.excel
+
+                leitor = csv.DictReader(
                     io.StringIO(conteudo),
-                    delimiter=delimitador
-                ))
+                    dialect=dialeto
+                )
 
-            elif nome.endswith(".xlsx"):
-                from openpyxl import load_workbook
+                registros = list(leitor)
 
-                livro = load_workbook(
+            elif extensao in ["xlsx", "xlsm"]:
+                planilha = load_workbook(
                     arquivo,
                     read_only=True,
                     data_only=True
                 )
-                aba = livro.active
-                dados = list(aba.iter_rows(values_only=True))
 
-                if not dados:
-                    raise ValueError("Planilha vazia.")
+                aba = planilha.active
 
                 cabecalhos = [
-                    str(c or "").strip().lower()
-                    for c in dados[0]
+                    str(c.value or "").strip().lower()
+                    for c in next(aba.iter_rows())
                 ]
 
-                linhas = [
-                    dict(zip(cabecalhos, linha))
-                    for linha in dados[1:]
-                ]
+                for linha in aba.iter_rows(
+                    min_row=2,
+                    values_only=True
+                ):
+                    registros.append(
+                        dict(zip(cabecalhos, linha))
+                    )
+
+                    if len(registros) >= 5000:
+                        break
+
             else:
-                flash("Formato não permitido. Use CSV ou XLSX.")
+                flash(
+                    "Formato inválido. Envie CSV ou XLSX.",
+                    "error"
+                )
+
                 return redirect(url_for("import_leads"))
 
-        except Exception as erro:
-            app.logger.exception("Erro na importação")
-            flash("Não foi possível ler o arquivo.")
-            return redirect(url_for("import_leads"))
+            importados = 0
+            duplicados = 0
+            invalidos = 0
 
-        importados = 0
-        duplicados = 0
-        invalidos = 0
+            for linha in registros:
 
-        for linha in linhas:
-            linha = {
-                str(k or "").strip().lower(): v
-                for k, v in linha.items()
-            }
+                dados = {
+                    str(chave or "").strip().lower(): valor
+                    for chave, valor in linha.items()
+                }
 
-            nome_lead = str(
-                linha.get("nome")
-                or linha.get("name")
-                or ""
-            ).strip()
+                nome = clean_text(
+                    dados.get("nome")
+                    or dados.get("name"),
+                    180
+                )
 
-            telefone = str(
-                linha.get("telefone")
-                or linha.get("phone")
-                or ""
-            ).strip()
+                telefone = normalize_phone(
+                    dados.get("telefone")
+                    or dados.get("phone")
+                    or dados.get("celular")
+                )
 
-            email = str(
-                linha.get("email") or ""
-            ).strip().lower()
+                email = clean_text(
+                    dados.get("email"),
+                    180
+                ).lower()
 
-            empresa = str(
-                linha.get("empresa")
-                or linha.get("company")
-                or ""
-            ).strip()
+                modalidade = clean_text(
+                    dados.get("modalidade")
+                    or dados.get("modality"),
+                    80
+                )
 
-            if not nome_lead or not telefone:
-                invalidos += 1
-                continue
+                interesse = clean_text(
+                    dados.get("interesse")
+                    or dados.get("observacoes")
+                    or dados.get("observações")
+                    or dados.get("descricao"),
+                    2000
+                )
 
-            existente = Lead.query.filter_by(
-                phone=telefone
-            ).first()
+                if not nome or not telefone:
+                    invalidos += 1
+                    continue
 
-            if existente:
-                duplicados += 1
-                continue
+                if modalidade not in LEAD_MODALITIES:
+                    modalidade = "Outro"
 
-            lead = Lead(
-                name=nome_lead,
-                phone=telefone,
-                email=email,
-                status="Novo",
-                source="Importação",
-                company_id=lh_company_id()
+                duplicado_query = Lead.query.filter(
+                    Lead.phone == telefone
+                )
+
+                if usuario_atual.role != ROLE_MASTER:
+                    duplicado_query = duplicado_query.filter(
+                        Lead.company_id == usuario_atual.company_id
+                    )
+
+                if duplicado_query.first():
+                    duplicados += 1
+                    continue
+
+                lead = Lead(
+                    company_id=usuario_atual.company_id,
+                    assigned_user_id=(
+                        usuario_atual.id
+                        if usuario_atual.role == ROLE_COLLABORATOR
+                        else None
+                    ),
+                    name=nome,
+                    phone=telefone,
+                    email=email,
+                    modality=modalidade,
+                    interest=interesse,
+                    status="Novo",
+                    consent_contact=False,
+                    consent_share=False,
+                    source="Importação"
+                )
+
+                db.session.add(lead)
+                importados += 1
+
+            db.session.commit()
+
+            audit(
+                f"Importação de leads: {importados} registros"
             )
 
-            if hasattr(lead, "modality"):
-                lead.modality = str(
-                    linha.get("modalidade")
-                    or linha.get("modality")
-                    or "Outro"
-                )
+            flash(
+                f"Importados: {importados} | "
+                f"Duplicados: {duplicados} | "
+                f"Inválidos: {invalidos}",
+                "success"
+            )
 
-            if hasattr(lead, "notes"):
-                lead.notes = (
-                    f"Empresa informada: {empresa}"
-                    if empresa else ""
-                )
+        except Exception:
+            db.session.rollback()
 
-            # Importação não significa consentimento.
-            if hasattr(lead, "consent_contact"):
-                lead.consent_contact = False
+            app.logger.exception(
+                "Erro na importação de leads"
+            )
 
-            if hasattr(lead, "consent_share"):
-                lead.consent_share = False
+            flash(
+                "Erro ao importar. Verifique o formato do arquivo.",
+                "error"
+            )
 
-            db.session.add(lead)
-            importados += 1
-
-        db.session.commit()
-        audit(
-            f"Importação: {importados} novos, "
-            f"{duplicados} duplicados, {invalidos} inválidos"
-        )
-
-        flash(
-            f"Importação concluída: {importados} novos, "
-            f"{duplicados} duplicados e {invalidos} inválidos."
-        )
         return redirect(url_for("leads"))
 
     conteudo = f"""
     <section class="panel">
-      <p>Importe contatos por arquivo CSV ou XLSX.</p>
-      <p class="muted">
-        Colunas aceitas: nome, telefone, email, empresa,
-        modalidade e observações.
+
+      <h3>Importar leads</h3>
+
+      <p>
+        Envie arquivos CSV ou Excel (.xlsx).
       </p>
+
       <p class="muted">
-        Registros importados não recebem consentimento
-        automaticamente e não devem ser contatados sem
-        base legal e autorização aplicável.
+        Colunas aceitas: nome, telefone, email,
+        modalidade, interesse.
       </p>
-      <form method="POST" enctype="multipart/form-data">
-        <input type="hidden" name="csrf_token"
+
+      <p class="muted">
+        A importação não presume autorização de contato.
+        Os registros importados começam sem consentimento.
+      </p>
+
+      <form method="POST"
+            enctype="multipart/form-data">
+
+        <input type="hidden"
+               name="csrf_token"
                value="{generate_csrf()}">
-        <input type="file" name="arquivo"
-               accept=".csv,.xlsx" required>
-        <button type="submit">Importar arquivo</button>
+
+        <label>Arquivo</label>
+
+        <input type="file"
+               name="arquivo"
+               accept=".csv,.xlsx,.xlsm"
+               required>
+
+        <button type="submit">
+          Importar arquivo
+        </button>
+
       </form>
+
+      <a class="btn" href="{url_for('leads')}">
+        Voltar
+      </a>
+
     </section>
     """
 
@@ -1892,152 +2675,306 @@ def import_leads():
 
 
 # ------------------------------------------------------------
-# CADASTRO E LISTAGEM DE EMPRESAS — MASTER
+# EMPRESAS — MASTER
 # ------------------------------------------------------------
 
-@app.route("/empresas", methods=["GET", "POST"])
+@app.route(
+    "/empresas",
+    methods=["GET", "POST"]
+)
 @login_required
+@roles_required(ROLE_MASTER)
 def companies():
-    if not lh_is_master():
-        return lh_forbidden(None)
 
     if request.method == "POST":
-        nome = request.form.get("name", "").strip()
-        email = request.form.get("email", "").strip().lower()
+
+        nome = clean_text(
+            request.form.get("name"),
+            180
+        )
+
+        documento = clean_text(
+            request.form.get("document"),
+            40
+        )
+
+        email = clean_text(
+            request.form.get("email"),
+            180
+        ).lower()
+
+        telefone = clean_text(
+            request.form.get("phone"),
+            40
+        )
 
         if not nome:
-            flash("Informe o nome da empresa.")
+            flash("Informe o nome da empresa.", "error")
             return redirect(url_for("companies"))
 
-        empresa = Company(name=nome)
-
-        if hasattr(empresa, "email"):
-            empresa.email = email
-
-        if hasattr(empresa, "active"):
-            empresa.active = True
+        empresa = Company(
+            name=nome,
+            document=documento or None,
+            email=email,
+            phone=telefone,
+            status="Ativa"
+        )
 
         db.session.add(empresa)
-        db.session.commit()
-        audit(f"Empresa criada: {empresa.name}")
-        flash("Empresa cadastrada.")
+
+        try:
+            db.session.commit()
+            audit(f"Empresa criada: {empresa.name}")
+
+            flash(
+                "Empresa cadastrada com sucesso.",
+                "success"
+            )
+
+        except Exception:
+            db.session.rollback()
+
+            flash(
+                "Não foi possível cadastrar. "
+                "Verifique se o documento já existe.",
+                "error"
+            )
+
         return redirect(url_for("companies"))
 
-    registros = Company.query.order_by(Company.id.desc()).all()
+    registros = Company.query.order_by(
+        Company.created_at.desc()
+    ).all()
 
-    linhas = "".join(
-        f"<tr><td>{empresa.id}</td>"
-        f"<td>{safe_html(empresa.name)}</td>"
-        f"<td>{safe_html(lh_value(empresa, ['email']))}</td>"
-        f"<td>{'Ativa' if lh_value(empresa, ['active'], True) else 'Inativa'}</td>"
-        f"</tr>"
-        for empresa in registros
-    )
+    linhas = ""
+
+    for empresa in registros:
+        linhas += f"""
+        <tr>
+          <td>{empresa.id}</td>
+          <td>{safe_html(empresa.name)}</td>
+          <td>{safe_html(empresa.email)}</td>
+          <td>{safe_html(empresa.phone)}</td>
+          <td>{safe_html(empresa.status)}</td>
+        </tr>
+        """
+
+    if not linhas:
+        linhas = """
+        <tr>
+          <td colspan="5">Nenhuma empresa cadastrada.</td>
+        </tr>
+        """
 
     conteudo = f"""
     <section class="panel">
-      <h3>Nova empresa</h3>
+
+      <h3>Cadastrar empresa</h3>
+
       <form method="POST">
-        <input type="hidden" name="csrf_token"
+
+        <input type="hidden"
+               name="csrf_token"
                value="{generate_csrf()}">
+
         <label>Nome da empresa</label>
         <input name="name" required>
+
+        <label>CNPJ / Documento</label>
+        <input name="document">
+
         <label>E-mail</label>
         <input name="email" type="email">
-        <button type="submit">Cadastrar empresa</button>
+
+        <label>Telefone</label>
+        <input name="phone">
+
+        <button type="submit">
+          Cadastrar empresa
+        </button>
+
       </form>
+
     </section>
-    <section class="panel table-wrap">
+
+    <section class="panel">
+
+      <h3>Empresas cadastradas</h3>
+
       <table>
-        <tr><th>ID</th><th>Empresa</th>
-        <th>E-mail</th><th>Status</th></tr>
-        {linhas}
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Empresa</th>
+            <th>E-mail</th>
+            <th>Telefone</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {linhas}
+        </tbody>
       </table>
+
     </section>
     """
 
-    return page("Empresas contratantes", conteudo)
+    return page("Empresas", conteudo)
 
 
 # ------------------------------------------------------------
-# USUÁRIOS E COLABORADORES
+# USUÁRIOS — MASTER E ADMINISTRADOR
 # ------------------------------------------------------------
 
-@app.route("/usuarios", methods=["GET", "POST"])
+@app.route(
+    "/usuarios",
+    methods=["GET", "POST"]
+)
 @login_required
 def users():
+
     usuario_atual = current_user()
 
-    if not lh_can_manage_users():
-        return lh_forbidden(None)
+    if usuario_atual.role not in [
+        ROLE_MASTER,
+        ROLE_ADMIN
+    ]:
+        return lh_forbidden()
 
     if request.method == "POST":
-        nome = request.form.get("name", "").strip()
-        email = request.form.get("email", "").strip().lower()
+
+        nome = clean_text(
+            request.form.get("name"),
+            150
+        )
+
+        email = clean_text(
+            request.form.get("email"),
+            180
+        ).lower()
+
         senha = request.form.get("password", "")
-        papel = request.form.get("role", ROLE_COLLABORATOR)
 
-        if not nome or not email or len(senha) < 10:
-            flash("Informe nome, e-mail e senha com pelo menos 10 caracteres.")
+        empresa_id = request.form.get(
+            "company_id",
+            ""
+        )
+
+        papel = clean_text(
+            request.form.get("role"),
+            40
+        )
+
+        if not nome or not email:
+            flash(
+                "Nome e e-mail são obrigatórios.",
+                "error"
+            )
             return redirect(url_for("users"))
 
-        if User.query.filter(
+        if len(senha) < 10:
+            flash(
+                "A senha precisa ter pelo menos 10 caracteres.",
+                "error"
+            )
+            return redirect(url_for("users"))
+
+        existente = User.query.filter(
             func.lower(User.email) == email
-        ).first():
-            flash("Este e-mail já está cadastrado.")
+        ).first()
+
+        if existente:
+            flash(
+                "Este e-mail já está cadastrado.",
+                "error"
+            )
             return redirect(url_for("users"))
 
-        if usuario_atual.role == ROLE_MASTER:
-            empresa_id = request.form.get("company_id", type=int)
-
-            if papel not in [ROLE_ADMIN, ROLE_COLLABORATOR]:
-                flash("Perfil inválido.")
-                return redirect(url_for("users"))
-
-            empresa = Company.query.get(empresa_id) if empresa_id else None
-
-            if not empresa:
-                flash("Selecione uma empresa válida.")
-                return redirect(url_for("users"))
-
-        else:
-            # Administrador só cria colaboradores na própria empresa.
+        if usuario_atual.role == ROLE_ADMIN:
             empresa_id = usuario_atual.company_id
             papel = ROLE_COLLABORATOR
 
-            if not empresa_id:
-                flash("Seu usuário não está vinculado a uma empresa.")
+        else:
+            try:
+                empresa_id = int(empresa_id)
+            except (ValueError, TypeError):
+                flash("Selecione uma empresa.", "error")
                 return redirect(url_for("users"))
 
-        novo = User(
+            empresa = db.session.get(
+                Company,
+                empresa_id
+            )
+
+            if not empresa:
+                flash("Empresa não encontrada.", "error")
+                return redirect(url_for("users"))
+
+            if papel not in [
+                ROLE_ADMIN,
+                ROLE_COLLABORATOR
+            ]:
+                flash("Perfil inválido.", "error")
+                return redirect(url_for("users"))
+
+        novo_usuario = User(
+            company_id=empresa_id,
             name=nome,
             email=email,
             password_hash=generate_password_hash(senha),
             role=papel,
-            company_id=empresa_id,
             active=True
         )
 
-        db.session.add(novo)
-        db.session.commit()
+        db.session.add(novo_usuario)
 
-        audit(f"Usuário criado: {email} ({papel})")
-        flash("Usuário cadastrado com sucesso.")
+        try:
+            db.session.commit()
+
+            audit(
+                f"Usuário criado: {email}"
+            )
+
+            flash(
+                "Usuário cadastrado com sucesso.",
+                "success"
+            )
+
+        except Exception:
+            db.session.rollback()
+
+            flash(
+                "Não foi possível cadastrar o usuário.",
+                "error"
+            )
+
         return redirect(url_for("users"))
 
     if usuario_atual.role == ROLE_MASTER:
-        registros = User.query.order_by(User.id.desc()).all()
-        empresas = Company.query.order_by(Company.name).all()
+        registros = User.query.order_by(
+            User.created_at.desc()
+        ).all()
+
+        empresas = Company.query.order_by(
+            Company.name.asc()
+        ).all()
+
     else:
         registros = User.query.filter_by(
             company_id=usuario_atual.company_id
-        ).order_by(User.id.desc()).all()
+        ).order_by(User.created_at.desc()).all()
+
         empresas = []
 
     linhas = ""
 
     for usuario in registros:
-        empresa = Company.query.get(usuario.company_id) if usuario.company_id else None
+        empresa_nome = (
+            usuario.company.name
+            if usuario.company
+            else "Vértika"
+        )
 
         linhas += f"""
         <tr>
@@ -2045,173 +2982,307 @@ def users():
           <td>{safe_html(usuario.name)}</td>
           <td>{safe_html(usuario.email)}</td>
           <td>{safe_html(usuario.role)}</td>
-          <td>{safe_html(empresa.name if empresa else "—")}</td>
-          <td>{"Ativo" if usuario.active else "Inativo"}</td>
+          <td>{safe_html(empresa_nome)}</td>
+          <td>
+            {"Ativo" if usuario.active else "Bloqueado"}
+          </td>
         </tr>
         """
 
-    campo_empresa = ""
+    empresa_options = "".join(
+        f'<option value="{empresa.id}">'
+        f'{safe_html(empresa.name)}</option>'
+        for empresa in empresas
+    )
 
     if usuario_atual.role == ROLE_MASTER:
-        opcoes = "".join(
-            f'<option value="{e.id}">{safe_html(e.name)}</option>'
-            for e in empresas
-        )
         campo_empresa = f"""
         <label>Empresa</label>
         <select name="company_id" required>
-          <option value="">Selecione</option>{opcoes}
+          <option value="">Selecione</option>
+          {empresa_options}
         </select>
+
         <label>Perfil</label>
         <select name="role">
-          <option value="{ROLE_ADMIN}">Administrador da empresa</option>
+          <option value="{ROLE_ADMIN}">Administrador</option>
           <option value="{ROLE_COLLABORATOR}">Colaborador</option>
         </select>
         """
     else:
         campo_empresa = """
         <p class="muted">
-          O colaborador será vinculado à sua empresa.
+          O usuário será vinculado à sua empresa
+          como colaborador.
         </p>
         """
 
     conteudo = f"""
     <section class="panel">
+
       <h3>Criar usuário</h3>
+
       <form method="POST">
-        <input type="hidden" name="csrf_token"
+
+        <input type="hidden"
+               name="csrf_token"
                value="{generate_csrf()}">
+
         <label>Nome</label>
         <input name="name" required>
-        <label>E-mail de acesso</label>
-        <input name="email" type="email" required>
+
+        <label>E-mail</label>
+        <input type="email"
+               name="email"
+               required>
+
         <label>Senha inicial</label>
-        <input name="password" type="password"
-               minlength="10" required>
+        <input type="password"
+               name="password"
+               minlength="10"
+               required>
+
         {campo_empresa}
-        <button type="submit">Criar usuário</button>
+
+        <button type="submit">
+          Criar usuário
+        </button>
+
       </form>
+
     </section>
-    <section class="panel table-wrap">
+
+    <section class="panel">
+
+      <h3>Usuários cadastrados</h3>
+
       <table>
-        <tr><th>ID</th><th>Nome</th><th>E-mail</th>
-        <th>Perfil</th><th>Empresa</th><th>Status</th></tr>
-        {linhas}
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Nome</th>
+            <th>E-mail</th>
+            <th>Perfil</th>
+            <th>Empresa</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {linhas}
+        </tbody>
       </table>
+
     </section>
     """
 
-    return page("Usuários e colaboradores", conteudo)
+    return page("Usuários", conteudo)
 
 
 # ------------------------------------------------------------
-# CONTRATOS — ACESSO POR EMPRESA
+# CONTRATOS
 # ------------------------------------------------------------
 
-@app.route("/contratos", methods=["GET", "POST"])
+@app.route(
+    "/contratos",
+    methods=["GET", "POST"]
+)
 @login_required
 def contracts():
-    if not hasattr(Contract, "company_id"):
-        return page(
-            "Contratos",
-            '<section class="panel">O modelo de contratos precisa '
-            'ter o campo company_id para garantir o isolamento.</section>'
-        )
+
+    usuario_atual = current_user()
+
+    if usuario_atual.role not in [
+        ROLE_MASTER,
+        ROLE_ADMIN
+    ]:
+        return lh_forbidden()
 
     if request.method == "POST":
-        if not lh_is_master() and current_user().role != ROLE_ADMIN:
-            return lh_forbidden(None)
 
-        nome = request.form.get("name", "").strip()
-        valor = request.form.get("value", "0").replace(",", ".")
-
-        try:
-            valor = float(valor)
-        except ValueError:
-            flash("Valor inválido.")
-            return redirect(url_for("contracts"))
-
-        empresa_id = (
-            request.form.get("company_id", type=int)
-            if lh_is_master()
-            else lh_company_id()
+        titulo = clean_text(
+            request.form.get("title"),
+            180
         )
 
-        if not empresa_id or not Company.query.get(empresa_id):
-            flash("Empresa inválida.")
+        try:
+            valor = float(
+                request.form.get("value", "0").replace(",", ".")
+            )
+        except (ValueError, TypeError):
+            valor = -1
+
+        if not titulo or valor < 0:
+            flash(
+                "Informe título e valor válido.",
+                "error"
+            )
             return redirect(url_for("contracts"))
 
-        contrato = Contract()
+        if usuario_atual.role == ROLE_MASTER:
+            try:
+                empresa_id = int(
+                    request.form.get("company_id", "")
+                )
+            except (ValueError, TypeError):
+                flash("Selecione uma empresa.", "error")
+                return redirect(url_for("contracts"))
 
-        lh_set(contrato, ["name", "title", "description"], nome)
-        lh_set(contrato, ["company_id"], empresa_id)
-        lh_set(contrato, ["value", "amount", "price"], valor)
-        lh_set(contrato, ["status"], "Ativo")
-        lh_set(contrato, ["created_at"], utc_now())
+        else:
+            empresa_id = usuario_atual.company_id
+
+        empresa = db.session.get(
+            Company,
+            empresa_id
+        )
+
+        if not empresa:
+            flash("Empresa não encontrada.", "error")
+            return redirect(url_for("contracts"))
+
+        contrato = Contract(
+            company_id=empresa_id,
+            title=titulo,
+            value=valor,
+            start_date=parse_date(
+                request.form.get("start_date")
+            ),
+            end_date=parse_date(
+                request.form.get("end_date")
+            ),
+            status="Ativo",
+            notes=clean_text(
+                request.form.get("notes"),
+                2000
+            )
+        )
 
         db.session.add(contrato)
-        db.session.commit()
-        audit("Contrato cadastrado")
-        flash("Contrato cadastrado.")
+
+        try:
+            db.session.commit()
+            audit(f"Contrato criado: {titulo}")
+
+            flash(
+                "Contrato cadastrado.",
+                "success"
+            )
+
+        except Exception:
+            db.session.rollback()
+            flash(
+                "Erro ao cadastrar contrato.",
+                "error"
+            )
+
         return redirect(url_for("contracts"))
 
-    consulta = Contract.query
+    if usuario_atual.role == ROLE_MASTER:
+        registros = Contract.query.order_by(
+            Contract.created_at.desc()
+        ).all()
 
-    if not lh_is_master():
-        consulta = consulta.filter_by(company_id=lh_company_id())
+        empresas = Company.query.order_by(
+            Company.name.asc()
+        ).all()
 
-    registros = consulta.order_by(Contract.id.desc()).all()
+    else:
+        registros = Contract.query.filter_by(
+            company_id=usuario_atual.company_id
+        ).order_by(Contract.created_at.desc()).all()
+
+        empresas = []
+
+    empresa_options = "".join(
+        f'<option value="{empresa.id}">'
+        f'{safe_html(empresa.name)}</option>'
+        for empresa in empresas
+    )
+
+    campo_empresa = ""
+
+    if usuario_atual.role == ROLE_MASTER:
+        campo_empresa = f"""
+        <label>Empresa</label>
+        <select name="company_id" required>
+          <option value="">Selecione</option>
+          {empresa_options}
+        </select>
+        """
 
     linhas = ""
 
     for contrato in registros:
-        empresa = Company.query.get(
-            lh_value(contrato, ["company_id"], None)
-        )
-
         linhas += f"""
         <tr>
           <td>{contrato.id}</td>
-          <td>{safe_html(lh_value(contrato, ['name', 'title', 'description']))}</td>
-          <td>{safe_html(empresa.name if empresa else '—')}</td>
-          <td>{format_money(lh_value(contrato, ['value', 'amount', 'price'], 0))}</td>
-          <td>{safe_html(lh_value(contrato, ['status'], '—'))}</td>
+          <td>{safe_html(contrato.title)}</td>
+          <td>{format_money(contrato.value)}</td>
+          <td>{safe_html(contrato.status)}</td>
         </tr>
         """
 
-    campo_empresa = ""
-
-    if lh_is_master():
-        opcoes = "".join(
-            f'<option value="{e.id}">{safe_html(e.name)}</option>'
-            for e in Company.query.order_by(Company.name).all()
-        )
-        campo_empresa = (
-            '<label>Empresa</label>'
-            f'<select name="company_id" required>{opcoes}</select>'
-        )
-
     conteudo = f"""
     <section class="panel">
+
       <h3>Novo contrato</h3>
+
       <form method="POST">
-        <input type="hidden" name="csrf_token"
+
+        <input type="hidden"
+               name="csrf_token"
                value="{generate_csrf()}">
-        <label>Nome / descrição</label>
-        <input name="name" required>
-        <label>Valor</label>
-        <input name="value" type="number"
-               min="0" step="0.01" required>
+
         {campo_empresa}
-        <button type="submit">Cadastrar contrato</button>
+
+        <label>Título</label>
+        <input name="title" required>
+
+        <label>Valor</label>
+        <input name="value"
+               type="number"
+               min="0"
+               step="0.01"
+               required>
+
+        <label>Início</label>
+        <input name="start_date"
+               type="date">
+
+        <label>Fim</label>
+        <input name="end_date"
+               type="date">
+
+        <label>Observações</label>
+        <textarea name="notes"></textarea>
+
+        <button type="submit">
+          Cadastrar contrato
+        </button>
+
       </form>
+
     </section>
-    <section class="panel table-wrap">
+
+    <section class="panel">
+
+      <h3>Contratos</h3>
+
       <table>
-        <tr><th>ID</th><th>Contrato</th><th>Empresa</th>
-        <th>Valor</th><th>Status</th></tr>
-        {linhas}
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Título</th>
+            <th>Valor</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {linhas or "<tr><td colspan='4'>Nenhum contrato.</td></tr>"}
+        </tbody>
       </table>
+
     </section>
     """
 
@@ -2219,158 +3290,223 @@ def contracts():
 
 
 # ------------------------------------------------------------
-# FINANCEIRO — CONTAS A RECEBER
+# FINANCEIRO
 # ------------------------------------------------------------
 
-@app.route("/financeiro", methods=["GET", "POST"])
+@app.route(
+    "/financeiro",
+    methods=["GET", "POST"]
+)
 @login_required
 def finance():
-    usuario = current_user()
 
-    if not hasattr(Invoice, "company_id"):
-        return page(
-            "Financeiro",
-            '<section class="panel">O modelo financeiro precisa '
-            'ter o campo company_id para garantir o isolamento.</section>'
-        )
+    usuario_atual = current_user()
+
+    if usuario_atual.role not in [
+        ROLE_MASTER,
+        ROLE_ADMIN
+    ]:
+        return lh_forbidden()
 
     if request.method == "POST":
-        if usuario.role not in [ROLE_MASTER, ROLE_ADMIN]:
-            return lh_forbidden(None)
 
-        empresa_id = (
-            request.form.get("company_id", type=int)
-            if lh_is_master()
-            else usuario.company_id
+        descricao = clean_text(
+            request.form.get("description"),
+            180
         )
-
-        descricao = request.form.get("description", "").strip()
-        valor_texto = request.form.get("amount", "0").replace(",", ".")
 
         try:
-            valor = float(valor_texto)
-        except ValueError:
-            flash("Valor inválido.")
+            valor = float(
+                request.form.get("amount", "0").replace(",", ".")
+            )
+        except (ValueError, TypeError):
+            valor = -1
+
+        vencimento = parse_date(
+            request.form.get("due_date", "")
+        )
+
+        if not descricao or valor < 0 or not vencimento:
+            flash(
+                "Informe descrição, valor e vencimento válidos.",
+                "error"
+            )
             return redirect(url_for("finance"))
 
-        if not empresa_id or not Company.query.get(empresa_id):
-            flash("Empresa inválida.")
+        if usuario_atual.role == ROLE_MASTER:
+            try:
+                empresa_id = int(
+                    request.form.get("company_id", "")
+                )
+            except (ValueError, TypeError):
+                flash("Selecione uma empresa.", "error")
+                return redirect(url_for("finance"))
+
+        else:
+            empresa_id = usuario_atual.company_id
+
+        empresa = db.session.get(
+            Company,
+            empresa_id
+        )
+
+        if not empresa:
+            flash("Empresa não encontrada.", "error")
             return redirect(url_for("finance"))
 
-        fatura = Invoice()
-
-        lh_set(fatura, ["company_id"], empresa_id)
-        lh_set(fatura, ["description", "name", "title"], descricao)
-        lh_set(fatura, ["amount", "value", "total"], valor)
-        lh_set(fatura, ["status"], "Pendente")
-        lh_set(fatura, ["due_date", "date_due"],
-               parse_date(request.form.get("due_date", "")))
-        lh_set(fatura, ["created_at"], utc_now())
+        fatura = Invoice(
+            company_id=empresa_id,
+            description=descricao,
+            amount=valor,
+            due_date=vencimento,
+            status="Pendente"
+        )
 
         db.session.add(fatura)
-        db.session.commit()
-        audit("Cobrança financeira cadastrada")
-        flash("Cobrança cadastrada.")
+
+        try:
+            db.session.commit()
+            audit(f"Cobrança criada: {descricao}")
+
+            flash(
+                "Cobrança cadastrada.",
+                "success"
+            )
+
+        except Exception:
+            db.session.rollback()
+            flash(
+                "Erro ao cadastrar cobrança.",
+                "error"
+            )
+
         return redirect(url_for("finance"))
 
-    consulta = Invoice.query
+    if usuario_atual.role == ROLE_MASTER:
+        registros = Invoice.query.order_by(
+            Invoice.due_date.asc()
+        ).all()
 
-    if not lh_is_master():
-        consulta = consulta.filter_by(company_id=usuario.company_id)
+        empresas = Company.query.order_by(
+            Company.name.asc()
+        ).all()
 
-    registros = consulta.order_by(Invoice.id.desc()).all()
+    else:
+        registros = Invoice.query.filter_by(
+            company_id=usuario_atual.company_id
+        ).order_by(Invoice.due_date.asc()).all()
+
+        empresas = []
+
+    empresa_options = "".join(
+        f'<option value="{empresa.id}">'
+        f'{safe_html(empresa.name)}</option>'
+        for empresa in empresas
+    )
+
+    campo_empresa = ""
+
+    if usuario_atual.role == ROLE_MASTER:
+        campo_empresa = f"""
+        <label>Empresa</label>
+        <select name="company_id" required>
+          <option value="">Selecione</option>
+          {empresa_options}
+        </select>
+        """
 
     linhas = ""
-    total = 0
-    pendente = 0
-    recebido = 0
 
     for fatura in registros:
-        valor = float(
-            lh_value(fatura, ["amount", "value", "total"], 0) or 0
-        )
-        status_fatura = str(
-            lh_value(fatura, ["status"], "Pendente")
-        )
+        acao = ""
 
-        total += valor
+        if fatura.status != "Pago":
+            acao = f"""
+            <form method="POST"
+                  action="{url_for(
+                    'mark_invoice_paid',
+                    invoice_id=fatura.id
+                  )}">
 
-        if status_fatura.lower() in ["pago", "recebido"]:
-            recebido += valor
-        else:
-            pendente += valor
+              <input type="hidden"
+                     name="csrf_token"
+                     value="{generate_csrf()}">
 
-        empresa = Company.query.get(
-            lh_value(fatura, ["company_id"], None)
-        )
+              <button type="submit">
+                Marcar como pago
+              </button>
+
+            </form>
+            """
 
         linhas += f"""
         <tr>
           <td>{fatura.id}</td>
-          <td>{safe_html(lh_value(fatura, ['description', 'name', 'title']))}</td>
-          <td>{safe_html(empresa.name if empresa else '—')}</td>
-          <td>{format_money(valor)}</td>
-          <td>{safe_html(status_fatura)}</td>
-          <td>
-            <form method="POST"
-                  action="/financeiro/{fatura.id}/pagar">
-              <input type="hidden" name="csrf_token"
-                     value="{generate_csrf()}">
-              <button type="submit">Registrar pagamento</button>
-            </form>
-          </td>
+          <td>{safe_html(fatura.description)}</td>
+          <td>{format_money(fatura.amount)}</td>
+          <td>{fatura.due_date}</td>
+          <td>{safe_html(fatura.status)}</td>
+          <td>{acao}</td>
         </tr>
         """
 
-    campo_empresa = ""
-
-    if lh_is_master():
-        opcoes = "".join(
-            f'<option value="{e.id}">{safe_html(e.name)}</option>'
-            for e in Company.query.order_by(Company.name).all()
-        )
-        campo_empresa = (
-            '<label>Empresa</label>'
-            f'<select name="company_id" required>{opcoes}</select>'
-        )
-
     conteudo = f"""
-    <div class="grid">
-      <div class="card">
-        <div class="muted">Total lançado</div>
-        <div class="metric">{format_money(total)}</div>
-      </div>
-      <div class="card">
-        <div class="muted">Recebido</div>
-        <div class="metric">{format_money(recebido)}</div>
-      </div>
-      <div class="card">
-        <div class="muted">Pendente</div>
-        <div class="metric">{format_money(pendente)}</div>
-      </div>
-    </div>
     <section class="panel">
+
       <h3>Nova cobrança</h3>
+
       <form method="POST">
-        <input type="hidden" name="csrf_token"
+
+        <input type="hidden"
+               name="csrf_token"
                value="{generate_csrf()}">
+
+        {campo_empresa}
+
         <label>Descrição</label>
         <input name="description" required>
+
         <label>Valor</label>
-        <input name="amount" type="number"
-               min="0" step="0.01" required>
+        <input name="amount"
+               type="number"
+               min="0"
+               step="0.01"
+               required>
+
         <label>Vencimento</label>
-        <input name="due_date" type="date">
-        {campo_empresa}
-        <button type="submit">Cadastrar cobrança</button>
+        <input name="due_date"
+               type="date"
+               required>
+
+        <button type="submit">
+          Criar cobrança
+        </button>
+
       </form>
+
     </section>
-    <section class="panel table-wrap">
+
+    <section class="panel">
+
+      <h3>Contas a receber</h3>
+
       <table>
-        <tr><th>ID</th><th>Descrição</th><th>Empresa</th>
-        <th>Valor</th><th>Status</th><th>Ação</th></tr>
-        {linhas}
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Descrição</th>
+            <th>Valor</th>
+            <th>Vencimento</th>
+            <th>Status</th>
+            <th>Ação</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {linhas or "<tr><td colspan='6'>Nenhuma cobrança.</td></tr>"}
+        </tbody>
       </table>
+
     </section>
     """
 
@@ -2378,7 +3514,7 @@ def finance():
 
 
 # ------------------------------------------------------------
-# REGISTRAR PAGAMENTO — POST
+# MARCAR COBRANÇA COMO PAGA
 # ------------------------------------------------------------
 
 @app.route(
@@ -2387,66 +3523,99 @@ def finance():
 )
 @login_required
 def mark_invoice_paid(invoice_id):
-    fatura = Invoice.query.get_or_404(invoice_id)
 
-    if not lh_is_master():
-        if current_user().role != ROLE_ADMIN:
-            return lh_forbidden(None)
+    usuario = current_user()
 
-        if lh_value(fatura, ["company_id"]) != lh_company_id():
-            return lh_forbidden(None)
+    if usuario.role not in [
+        ROLE_MASTER,
+        ROLE_ADMIN
+    ]:
+        return lh_forbidden()
 
-    lh_set(fatura, ["status"], "Pago")
-    lh_set(fatura, ["paid_at", "payment_date"], utc_now())
+    fatura = db.session.get(
+        Invoice,
+        invoice_id
+    )
+
+    if not fatura:
+        abort(404)
+
+    if (
+        usuario.role != ROLE_MASTER
+        and fatura.company_id != usuario.company_id
+    ):
+        return lh_forbidden()
+
+    fatura.status = "Pago"
+    fatura.paid_at = utc_now()
 
     db.session.commit()
-    audit(f"Pagamento registrado na cobrança {invoice_id}")
-    flash("Pagamento registrado.")
+
+    audit(
+        f"Cobrança {fatura.id} marcada como paga"
+    )
+
+    flash(
+        "Cobrança atualizada.",
+        "success"
+    )
+
     return redirect(url_for("finance"))
 
 
 # ------------------------------------------------------------
-# EXPORTAR FINANCEIRO XLSX
+# EXPORTAÇÃO FINANCEIRA
 # ------------------------------------------------------------
 
 @app.route("/financeiro/exportar.xlsx")
 @login_required
-def export_finance_xlsx():
-    from openpyxl import Workbook
+def export_finance():
+
+    usuario = current_user()
+
+    if usuario.role not in [
+        ROLE_MASTER,
+        ROLE_ADMIN
+    ]:
+        return lh_forbidden()
 
     consulta = Invoice.query
 
-    if not lh_is_master():
-        consulta = consulta.filter_by(company_id=lh_company_id())
+    if usuario.role != ROLE_MASTER:
+        consulta = consulta.filter_by(
+            company_id=usuario.company_id
+        )
 
-    registros = consulta.order_by(Invoice.id.desc()).all()
+    registros = consulta.order_by(
+        Invoice.due_date.asc()
+    ).all()
 
-    livro = Workbook()
-    aba = livro.active
-    aba.title = "Financeiro"
+    arquivo = Workbook()
+    planilha = arquivo.active
+    planilha.title = "Financeiro"
 
-    aba.append([
-        "ID", "Descrição", "Empresa",
-        "Valor", "Status", "Vencimento"
+    planilha.append([
+        "ID",
+        "Descrição",
+        "Valor",
+        "Vencimento",
+        "Status"
     ])
 
     for fatura in registros:
-        empresa = Company.query.get(
-            lh_value(fatura, ["company_id"], None)
-        )
-
-        aba.append([
+        planilha.append([
             fatura.id,
-            lh_value(fatura, ["description", "name", "title"]),
-            empresa.name if empresa else "",
-            float(lh_value(fatura, ["amount", "value", "total"], 0) or 0),
-            lh_value(fatura, ["status"]),
-            str(lh_value(fatura, ["due_date", "date_due"], ""))
+            lh_csv_safe(fatura.description),
+            fatura.amount,
+            str(fatura.due_date),
+            lh_csv_safe(fatura.status)
         ])
 
     memoria = io.BytesIO()
-    livro.save(memoria)
+    arquivo.save(memoria)
     memoria.seek(0)
+
+    audit("Exportação financeira em Excel")
 
     return send_file(
         memoria,
@@ -2465,72 +3634,66 @@ def export_finance_xlsx():
 
 @app.route("/auditoria")
 @login_required
-def audit_log():
-    if not lh_is_master():
-        return lh_forbidden(None)
+@roles_required(ROLE_MASTER)
+def audit_page():
 
     registros = Audit.query.order_by(
-        Audit.id.desc()
-    ).limit(300).all()
+        Audit.created_at.desc()
+    ).limit(500).all()
 
     linhas = ""
 
     for registro in registros:
+        usuario = db.session.get(
+            User,
+            registro.user_id
+        ) if registro.user_id else None
+
+        nome = usuario.name if usuario else "Sistema"
+
         linhas += f"""
         <tr>
           <td>{registro.id}</td>
-          <td>{safe_html(lh_value(registro, ['user_id'], '—'))}</td>
-          <td>{safe_html(lh_value(registro, ['action', 'description', 'event']))}</td>
-          <td>{safe_html(lh_value(registro, ['created_at', 'timestamp'], ''))}</td>
+          <td>{safe_html(nome)}</td>
+          <td>{safe_html(registro.action)}</td>
+          <td>{safe_html(registro.created_at)}</td>
         </tr>
         """
 
     conteudo = f"""
-    <section class="panel table-wrap">
+    <section class="panel">
+
+      <h3>Registro de atividades</h3>
+
       <table>
-        <tr><th>ID</th><th>Usuário</th>
-        <th>Ação</th><th>Data</th></tr>
-        {linhas}
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Usuário</th>
+            <th>Ação</th>
+            <th>Data</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {linhas or "<tr><td colspan='4'>Nenhum registro.</td></tr>"}
+        </tbody>
       </table>
+
     </section>
     """
 
-    return page("Auditoria do sistema", conteudo)
+    return page("Auditoria", conteudo)
 
 
 # ============================================================
 # FIM DA PARTE 3/4
-# A PARTE 4 CONTINUA ABAIXO.
-# NÃO COLOQUE app.run AINDA.
+# A PARTE 4 CONTINUA NO MESMO ARQUIVO.
 # ============================================================
 # ============================================================
-# VÉRTIKA LEAD HUNTER — PARTE 4/4
-# COLE ABAIXO DA PARTE 3
+# VÉRTIKA LEAD HUNTER
+# PARTE 4/4 — SEGURANÇA, SENHA, SAÚDE, PWA E INICIALIZAÇÃO
 # ============================================================
-
-import os
-import logging
-from flask import Response, jsonify
-from flask_wtf.csrf import generate_csrf
-from sqlalchemy import text as sql_text
-from werkzeug.exceptions import HTTPException
-
-
-# ------------------------------------------------------------
-# CONFIGURAÇÕES FINAIS DE SEGURANÇA
-# ------------------------------------------------------------
-
-app.config.update(
-    MAX_CONTENT_LENGTH=10 * 1024 * 1024,
-    SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=(
-        os.getenv("COOKIE_SECURE", "true").lower() == "true"
-    ),
-    PERMANENT_SESSION_LIFETIME=timedelta(hours=8)
-)
-
-app.logger.setLevel(logging.INFO)
 
 
 # ------------------------------------------------------------
@@ -2540,67 +3703,140 @@ app.logger.setLevel(logging.INFO)
 @app.route("/alterar-senha", methods=["GET", "POST"])
 @login_required
 def change_password():
+
     usuario = current_user()
 
     if request.method == "POST":
-        senha_atual = request.form.get("senha_atual", "")
-        nova_senha = request.form.get("nova_senha", "")
-        confirmar = request.form.get("confirmar", "")
+
+        senha_atual = request.form.get(
+            "senha_atual",
+            ""
+        )
+
+        nova_senha = request.form.get(
+            "nova_senha",
+            ""
+        )
+
+        confirmar = request.form.get(
+            "confirmar",
+            ""
+        )
 
         if not check_password_hash(
-            usuario.password_hash, senha_atual
+            usuario.password_hash,
+            senha_atual
         ):
-            flash("A senha atual está incorreta.")
+            flash(
+                "A senha atual está incorreta.",
+                "error"
+            )
 
         elif len(nova_senha) < 10:
-            flash("A nova senha deve ter pelo menos 10 caracteres.")
+            flash(
+                "A nova senha deve ter pelo menos 10 caracteres.",
+                "error"
+            )
 
         elif nova_senha != confirmar:
-            flash("A confirmação da senha não confere.")
+            flash(
+                "A confirmação da senha não confere.",
+                "error"
+            )
 
         elif nova_senha == senha_atual:
-            flash("Escolha uma senha diferente da atual.")
+            flash(
+                "Escolha uma senha diferente da atual.",
+                "error"
+            )
 
         else:
             usuario.password_hash = generate_password_hash(
                 nova_senha
             )
+
             db.session.commit()
 
             session.clear()
             session["user_id"] = usuario.id
+            session.permanent = True
 
-            audit("Senha alterada pelo próprio usuário")
-            flash("Sua senha foi alterada com sucesso.")
+            audit(
+                "Senha alterada pelo próprio usuário"
+            )
+
+            flash(
+                "Sua senha foi alterada com sucesso.",
+                "success"
+            )
 
             return redirect(url_for("dashboard"))
 
     conteudo = f"""
     <section class="panel">
+
       <form method="POST">
-        <input type="hidden" name="csrf_token"
+
+        <input type="hidden"
+               name="csrf_token"
                value="{generate_csrf()}">
 
         <label>Senha atual</label>
-        <input type="password" name="senha_atual"
-               required autocomplete="current-password">
+
+        <div class="password-wrap">
+          <input id="senha_atual"
+                 type="password"
+                 name="senha_atual"
+                 autocomplete="current-password"
+                 required>
+
+          <button type="button"
+                  onclick="togglePassword(
+                    'senha_atual', this
+                  )">
+            Mostrar
+          </button>
+        </div>
 
         <label>Nova senha</label>
-        <input type="password" name="nova_senha"
-               minlength="10" required
-               autocomplete="new-password">
+
+        <div class="password-wrap">
+          <input id="senha_nova"
+                 type="password"
+                 name="nova_senha"
+                 minlength="10"
+                 autocomplete="new-password"
+                 required>
+
+          <button type="button"
+                  onclick="togglePassword(
+                    'senha_nova', this
+                  )">
+            Mostrar
+          </button>
+        </div>
 
         <label>Confirmar nova senha</label>
-        <input type="password" name="confirmar"
-               minlength="10" required
-               autocomplete="new-password">
 
-        <button type="submit">Alterar senha</button>
+        <input type="password"
+               name="confirmar"
+               minlength="10"
+               autocomplete="new-password"
+               required>
+
+        <button type="submit">
+          Alterar senha
+        </button>
+
       </form>
+
     </section>
     """
 
-    return page("Alterar minha senha", conteudo)
+    return page(
+        "Alterar minha senha",
+        conteudo
+    )
 
 
 # ------------------------------------------------------------
@@ -2609,9 +3845,12 @@ def change_password():
 
 @app.route("/health")
 def health():
+
     try:
         with db.engine.connect() as conexao:
-            conexao.execute(sql_text("SELECT 1"))
+            conexao.execute(
+                sql_text("SELECT 1")
+            )
 
         return jsonify({
             "application": APP_NAME,
@@ -2620,7 +3859,9 @@ def health():
         }), 200
 
     except Exception:
-        app.logger.exception("Falha no health check")
+        app.logger.exception(
+            "Falha no health check"
+        )
 
         return jsonify({
             "application": APP_NAME,
@@ -2635,14 +3876,25 @@ def health():
 
 @app.route("/ready")
 def ready():
+
     try:
         with db.engine.connect() as conexao:
-            conexao.execute(sql_text("SELECT 1"))
+            conexao.execute(
+                sql_text("SELECT 1")
+            )
 
-        return jsonify({"ready": True}), 200
+        return jsonify({
+            "ready": True
+        }), 200
 
     except Exception:
-        return jsonify({"ready": False}), 503
+        app.logger.exception(
+            "Falha na verificação de prontidão"
+        )
+
+        return jsonify({
+            "ready": False
+        }), 503
 
 
 # ------------------------------------------------------------
@@ -2651,12 +3903,13 @@ def ready():
 
 @app.route("/manifest.json")
 def pwa_manifest():
+
     manifesto = {
-        "name": "Vértika Lead Hunter",
+        "name": APP_NAME,
         "short_name": "Lead Hunter",
         "description": (
-            "Plataforma inteligente de captação e gestão de leads "
-            "da Vértika Inteligência & Tecnologia."
+            "Plataforma inteligente de captação e "
+            "gestão de leads da Vértika."
         ),
         "start_url": "/",
         "scope": "/",
@@ -2671,50 +3924,54 @@ def pwa_manifest():
 
 
 # ------------------------------------------------------------
-# SERVICE WORKER — BASE PARA INSTALAÇÃO PWA
+# SERVICE WORKER
 # ------------------------------------------------------------
 
 @app.route("/service-worker.js")
 def service_worker():
+
     codigo = """
-    const CACHE_NAME = "vertika-lead-hunter-v1";
+const CACHE_NAME = "vertika-lead-hunter-v1";
 
-    self.addEventListener("install", event => {
-      self.skipWaiting();
-    });
+self.addEventListener("install", event => {
+    self.skipWaiting();
+});
 
-    self.addEventListener("activate", event => {
-      event.waitUntil(self.clients.claim());
-    });
+self.addEventListener("activate", event => {
+    event.waitUntil(self.clients.claim());
+});
 
-    self.addEventListener("fetch", event => {
-      const request = event.request;
+self.addEventListener("fetch", event => {
+    const request = event.request;
 
-      if (request.method !== "GET") {
+    if (request.method !== "GET") {
         return;
-      }
+    }
 
-      const url = new URL(request.url);
+    const url = new URL(request.url);
 
-      // Não armazenar páginas privadas ou respostas autenticadas.
-      if (
+    // Não armazenar páginas privadas.
+    if (
         url.pathname.startsWith("/painel") ||
         url.pathname.startsWith("/leads") ||
         url.pathname.startsWith("/usuarios") ||
         url.pathname.startsWith("/financeiro") ||
         url.pathname.startsWith("/contratos") ||
         url.pathname.startsWith("/empresas") ||
-        url.pathname.startsWith("/login")
-      ) {
+        url.pathname.startsWith("/login") ||
+        url.pathname.startsWith("/auditoria")
+    ) {
         return;
-      }
-    });
-    """
+    }
+});
+
+"""
 
     resposta = Response(
         codigo,
         mimetype="application/javascript"
     )
+
     resposta.headers["Service-Worker-Allowed"] = "/"
     resposta.headers["Cache-Control"] = "no-cache"
 
@@ -2725,8 +3982,14 @@ def service_worker():
 # TRATAMENTO DE ERROS
 # ------------------------------------------------------------
 
+@app.errorhandler(403)
+def forbidden_error(error):
+    return lh_forbidden(error)
+
+
 @app.errorhandler(404)
 def page_not_found(error):
+
     return page(
         "Página não encontrada",
         """
@@ -2740,11 +4003,11 @@ def page_not_found(error):
 
 @app.errorhandler(500)
 def internal_server_error(error):
+
     db.session.rollback()
 
     app.logger.exception(
-        "Erro interno não tratado",
-        exc_info=error
+        "Erro interno não tratado"
     )
 
     return page(
@@ -2752,8 +4015,15 @@ def internal_server_error(error):
         """
         <section class="panel">
           <h3>Ocorreu um erro interno.</h3>
-          <p>Os detalhes foram registrados no log do servidor.</p>
-          <a class="btn" href="/painel">Voltar ao painel</a>
+
+          <p>
+            Os detalhes foram registrados
+            no log do servidor.
+          </p>
+
+          <a class="btn" href="/painel">
+            Voltar ao painel
+          </a>
         </section>
         """
     ), 500
@@ -2764,15 +4034,15 @@ def internal_server_error(error):
 # ------------------------------------------------------------
 
 def lh_initialize_database():
+
     with app.app_context():
+
         app.logger.info(
-            "Inicializando banco de dados do Vértika Lead Hunter"
+            "Inicializando banco Vértika Lead Hunter"
         )
 
         db.create_all()
 
-        # A função bootstrap_master deve estar definida na Parte 1.
-        # Ela cria o MASTER inicial usando as variáveis de ambiente.
         bootstrap_master()
 
         db.session.commit()
@@ -2787,12 +4057,15 @@ def lh_initialize_database():
 # ------------------------------------------------------------
 
 try:
+
     lh_initialize_database()
 
 except Exception:
+
     app.logger.exception(
         "Não foi possível inicializar o Vértika Lead Hunter."
     )
+
     raise
 
 
@@ -2801,6 +4074,7 @@ except Exception:
 # ------------------------------------------------------------
 
 if __name__ == "__main__":
+
     app.run(
         host="0.0.0.0",
         port=int(os.getenv("PORT", "5000")),
