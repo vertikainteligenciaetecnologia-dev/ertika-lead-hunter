@@ -4298,7 +4298,8 @@ def add_missing_columns():
                     column_name
                 )
                 raise
-
+def initialize_database():
+    with app.app_context():
         db.create_all()
 
         if db.engine.dialect.name == "postgresql":
