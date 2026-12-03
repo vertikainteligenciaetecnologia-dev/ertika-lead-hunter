@@ -3,6 +3,7 @@ services:
   - type: web
     name: vertika-lead-hunter
     runtime: python
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn main:app --workers 2 --threads 4 --timeout 120
     envVars:
@@ -13,8 +14,4 @@ services:
       - key: ADMIN_PASSWORD
         sync: false
       - key: DATABASE_PATH
-        value: /var/data/lead_hunter.db
-    disk:
-      name: lead-hunter-data
-      mountPath: /var/data
-      sizeGB: 1
+        value: /tmp/lead_hunter.db
