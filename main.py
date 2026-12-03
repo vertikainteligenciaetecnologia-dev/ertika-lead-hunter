@@ -1,4 +1,4 @@
-# ============================================================
+p# ============================================================
 # VÉRTIKA LEAD HUNTER
 # PARTE 1/4 — BASE, CONFIGURAÇÃO, MODELOS E SEGURANÇA
 # Projeto independente da Central Vértika CRM
@@ -4299,9 +4299,16 @@ def add_missing_columns():
                 )
                 raise
 
-def initialize_database():
-    with app.app_context():
         db.create_all()
+
+        if db.engine.dialect.name == "postgresql":
+            with db.engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "ALTER TABLE public.users "
+                    "ADD COLUMN IF NOT EXISTS must_change_password "
+                    "BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+
         add_missing_columns()
         seed_help_articles()
         bootstrap_master()
