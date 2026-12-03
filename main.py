@@ -22,7 +22,7 @@ from flask import (
 )
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
-from sqlalchemy import or_, and_, inspect, text
+from sqlalchemy import or_, and_, inspect, text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
 
 # ------------------------------------------------------------
@@ -4168,6 +4168,9 @@ def bootstrap_master():
         logger.warning(
             "MASTER não criado automaticamente. "
             "Configure MASTER_EMAIL e MASTER_PASSWORD."
+        )
+        return
+
 
 def add_missing_columns():
     """
