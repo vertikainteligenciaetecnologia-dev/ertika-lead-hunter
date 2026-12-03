@@ -4233,9 +4233,11 @@ def security_headers(response):
 # Em produção, utilizar Gunicorn.
 # ------------------------------------------------------------
 
-if __name__ == "__main__":
-    initialize_database()
+# Inicializa e atualiza o banco também quando o Gunicorn importa o app.
+initialize_database()
 
+# Execução local
+if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
         port=int(os.getenv("PORT", "5000")),
