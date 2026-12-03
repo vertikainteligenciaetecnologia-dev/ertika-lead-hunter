@@ -1,4 +1,4 @@
-p# ============================================================
+# ============================================================
 # VÉRTIKA LEAD HUNTER
 # PARTE 1/4 — BASE, CONFIGURAÇÃO, MODELOS E SEGURANÇA
 # Projeto independente da Central Vértika CRM
