@@ -4168,47 +4168,96 @@ def bootstrap_master():
         logger.warning(
             "MASTER não criado automaticamente. "
             "Configure MASTER_EMAIL e MASTER_PASSWORD."
-        )
-        return
 
-    existing = User.query.filter_by(email=email).first()
+def add_missing_columns():
+    """
+    Adiciona somente colunas ausentes.
+    Compatível com PostgreSQL e SQLite.
+    Não remove nem substitui dados existentes.
+    """
 
-    if existing:
-        if existing.role != ROLE_MASTER:
-            raise RuntimeError(
-                "O e-mail MASTER_EMAIL já pertence a outro perfil. "
-                "Verifique a configuração antes de continuar."
+    additions = {
+        "users": {
+            "last_login": "DATETIME",
+            "last_seen": "DATETIME",
+            "must_change_password": "BOOLEAN DEFAULT FALSE"
+        },
+        "leads": {
+            "notes": "TEXT",
+            "consent_contact": "BOOLEAN DEFAULT FALSE",
+            "consent_share": "BOOLEAN DEFAULT FALSE",
+            "consent_text": "TEXT",
+            "consent_at": "DATETIME",
+            "updated_at": "DATETIME"
+        },
+        "companies": {
+            "contact_name": "VARCHAR(180)",
+            "address": "VARCHAR(300)",
+            "plan_name": "VARCHAR(100)",
+            "monthly_fee": "FLOAT DEFAULT 0",
+            "lead_limit": "INTEGER DEFAULT 100",
+            "contract_status": "VARCHAR(40)",
+            "contract_start": "DATE",
+            "contract_end": "DATE"
+        }
+    }
+
+    dialect_name = db.engine.dialect.name
+
+    inspector = inspect(db.engine)
+    existing_tables = set(inspector.get_table_names())
+
+    for table_name, columns in additions.items():
+        if table_name not in existing_tables:
+            continue
+
+        existing_columns = {
+            col["name"] for col in inspector.get_columns(table_name)
+        }
+
+        for column_name, column_type in columns.items():
+            if column_name in existing_columns:
+                continue
+
+            # PostgreSQL utiliza TIMESTAMP no lugar de DATETIME.
+            database_type = column_type
+
+            if (
+                dialect_name == "postgresql"
+                and column_type.upper().startswith("DATETIME")
+            ):
+                database_type = column_type.replace(
+                    "DATETIME", "TIMESTAMP", 1
+                )
+
+            statement = (
+                'ALTER TABLE "'
+                + table_name
+                + '" ADD COLUMN "'
+                + column_name
+                + '" '
+                + database_type
             )
-        return
 
-    if len(password) < 12:
-        raise RuntimeError(
-            "MASTER_PASSWORD deve ter pelo menos 12 caracteres."
-        )
+            try:
+                with db.engine.begin() as connection:
+                    connection.execute(sql_text(statement))
 
-    master = User(
-        company_id=None,
-        name=name,
-        email=email,
-        role=ROLE_MASTER,
-        active=True,
-        must_change_password=True,
-        created_at=utc_now()
-    )
+                logger.info(
+                    "Coluna adicionada: %s.%s",
+                    table_name,
+                    column_name
+                )
 
-    master.set_password(password)
-    db.session.add(master)
-    db.session.commit()
+                existing_columns.add(column_name)
 
-    logger.info("Usuário MASTER inicial criado.")
-
-
-def initialize_database():
-    with app.app_context():
-        db.create_all()
-        add_missing_columns()
-        seed_help_articles()
-        bootstrap_master()
+            except Exception:
+                logger.exception(
+                    "Não foi possível adicionar %s.%s",
+                    table_name,
+                    column_name
+                )
+                raise
 
 
 # ------------------------------------------------------------
