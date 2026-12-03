@@ -49,12 +49,19 @@ BRAND_WHATSAPP = os.getenv(
     "+55 11 94894-4355"
 )
 
+
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace(
         "postgres://",
+        "postgresql+psycopg://",
+        1
+    )
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace(
         "postgresql://",
+        "postgresql+psycopg://",
         1
     )
 
@@ -92,17 +99,11 @@ if not app.config["SECRET_KEY"]:
 
     app.config["SECRET_KEY"] = secrets.token_hex(32)
 
-if (
-    os.getenv("RENDER")
-    and app.config["SECRET_KEY"] ==
-    "CHAVE_TEMPORARIA_TROCAR_ANTES_DE_PUBLICAR"
-):
-    raise RuntimeError("SECRET_KEY insegura para produção.")
-
 db = SQLAlchemy(app)
 csrf = CSRFProtect(app)
 
 app.logger.setLevel(logging.INFO)
+
 
 
 # ------------------------------------------------------------
