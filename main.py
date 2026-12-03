@@ -4152,13 +4152,19 @@ def seed_help_articles():
 
 def bootstrap_master():
     """
-    Cria o primeiro MASTER somente quando as variáveis de ambiente
-    MASTER_EMAIL e MASTER_PASSWORD estiverem configuradas.
-    Nunca imprime ou registra a senha.
+    Cria o primeiro MASTER somente quando as variáveis
+    de ambiente estiverem configuradas.
+    Não altera usuários existentes.
     """
 
-    email = normalize_email(os.getenv("MASTER_EMAIL"))
-    password = os.getenv("MASTER_PASSWORD", "")
+    email = normalize_email(
+        os.getenv("MASTER_EMAIL") or os.getenv("ADMIN_USER")
+    )
+    password = (
+        os.getenv("MASTER_PASSWORD")
+        or os.getenv("ADMIN_PASSWORD")
+        or ""
+    )
     name = clean_text(
         os.getenv("MASTER_NAME", "Administrador Vértika"),
         180
@@ -4170,6 +4176,37 @@ def bootstrap_master():
             "Configure MASTER_EMAIL e MASTER_PASSWORD."
         )
         return
+
+    if len(password) < 12:
+        logger.warning(
+            "Senha do MASTER precisa ter pelo menos 12 caracteres."
+        )
+        return
+
+    existing_user = User.query.filter_by(email=email).first()
+
+    if existing_user:
+        if existing_user.role != ROLE_MASTER:
+            logger.warning(
+                "O e-mail configurado já pertence a outro perfil."
+            )
+        return
+
+    master = User(
+        name=name,
+        email=email,
+        password_hash=generate_password_hash(password),
+        role=ROLE_MASTER,
+        company_id=None,
+        active=True,
+        must_change_password=True,
+        created_at=utc_now()
+    )
+
+    db.session.add(master)
+    db.session.flush()
+
+    logger.info("Usuário MASTER criado.")
 
 
 def add_missing_columns():
@@ -4262,7 +4299,13 @@ def add_missing_columns():
                 )
                 raise
 
-
+def initialize_database():
+    with app.app_context():
+        db.create_all()
+        add_missing_columns()
+        seed_help_articles()
+        bootstrap_master()
+        db.session.commit()
 # ------------------------------------------------------------
 # CABEÇALHOS DE SEGURANÇA
 # ------------------------------------------------------------
