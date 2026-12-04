@@ -387,6 +387,47 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(company.monthly_fee, 500.0)
         self.assertEqual(company.lead_limit, 50)
 
+    def test_master_can_edit_company_lead_limit(self):
+        self.login_as(self.master)
+        page = self.client.get(f"/empresa/{self.company_a.id}")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/empresa/{self.company_a.id}",
+            data={
+                "_csrf_token": token,
+                "name": "Empresa A Atualizada",
+                "email": "empresa-a@test.local",
+                "phone": "11999990000",
+                "plan_name": "Profissional",
+                "monthly_fee": "750,00",
+                "lead_limit": "25",
+                "active": "yes",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(self.company_a)
+        self.assertEqual(self.company_a.name, "Empresa A Atualizada")
+        self.assertEqual(self.company_a.monthly_fee, 750.0)
+        self.assertEqual(self.company_a.lead_limit, 25)
+
+    def test_master_cannot_save_negative_company_lead_limit(self):
+        self.login_as(self.master)
+        page = self.client.get(f"/empresa/{self.company_a.id}")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/empresa/{self.company_a.id}",
+            data={
+                "_csrf_token": token,
+                "name": "Empresa A",
+                "monthly_fee": "500,00",
+                "lead_limit": "-1",
+                "active": "yes",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(self.company_a)
+        self.assertEqual(self.company_a.lead_limit, 100)
+
     def test_invoice_creation_button_saves_charge(self):
         self.login_as(self.admin_a)
         page = self.client.get("/financeiro/nova")
