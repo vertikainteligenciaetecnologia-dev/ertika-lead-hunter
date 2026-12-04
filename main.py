@@ -4113,7 +4113,7 @@ def integrations():
             token=html.escape(token),
             back=url_for("integrations")
         )
-        response = page("Integração criada", content)
+        response = make_response(page("Integração criada", content))
         response.headers["Cache-Control"] = "no-store"
         return response
 
