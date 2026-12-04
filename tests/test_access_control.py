@@ -1154,6 +1154,34 @@ class AccessControlTests(unittest.TestCase):
         hunter.db.session.refresh(campaign)
         self.assertEqual(campaign.status, "Pausada")
 
+    def test_public_campaign_form_records_opt_in_and_campaign_origin(self):
+        campaign = hunter.Campaign(
+            name="Lojas — gestão", segment="Varejo",
+            offer="Sistema de gestão", status="Ativa",
+        )
+        hunter.db.session.add(campaign)
+        hunter.db.session.commit()
+        page = self.client.get(f"/campanha/{campaign.id}/interesse")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/campanha/{campaign.id}/interesse",
+            data={
+                "_csrf_token": token,
+                "name": "Interessado de Teste",
+                "phone": "11966665555",
+                "city": "São Paulo",
+                "need": "Preciso organizar estoque",
+                "consent_contact": "yes",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        lead = hunter.Lead.query.filter_by(phone="11966665555").one()
+        self.assertEqual(lead.campaign_id, campaign.id)
+        self.assertEqual(lead.vertical, "Varejo")
+        self.assertTrue(lead.consent_contact)
+        self.assertFalse(lead.consent_share)
+
     def test_non_master_cannot_create_campaigns(self):
         self.login_as(self.admin_a)
         response = self.client.get("/campanhas")
@@ -1185,7 +1213,7 @@ class AccessControlTests(unittest.TestCase):
         headers = {"Authorization": f"Bearer {token}"}
         response = self.client.post("/api/v1/leads", json=payload, headers=headers)
         self.assertEqual(response.status_code, 201)
-        lead = hunter.Lead.query.one()
+        lead = hunter.Lead.query.filter_by(phone="11977776666").one()
         self.assertEqual(lead.campaign_id, campaign.id)
         self.assertEqual(lead.vertical, "Saúde")
         self.assertEqual(lead.source_id, source.id)
