@@ -1334,16 +1334,6 @@ def landing():
 
 @app.route("/api/v1/leads", methods=["POST"])
 def api_capture_lead():
-    expected_token = (
-        app.config.get("LEAD_CAPTURE_API_TOKEN")
-        or os.getenv("LEAD_CAPTURE_API_TOKEN", "")
-    ).strip()
-
-    if not expected_token:
-        return jsonify({
-            "error": "Integração não configurada."
-        }), 503
-
     authorization = request.headers.get("Authorization", "")
     provided_token = (
         authorization[7:].strip()
@@ -1351,10 +1341,19 @@ def api_capture_lead():
         else ""
     )
 
-    if not provided_token or not secrets.compare_digest(
-        provided_token, expected_token
-    ):
+    if not provided_token:
         return jsonify({"error": "Não autorizado."}), 401
+
+    token_hash = hashlib.sha256(
+        provided_token.encode("utf-8")
+    ).hexdigest()
+    source = LeadSource.query.filter_by(
+        token_hash=token_hash,
+        active=True
+    ).first()
+
+    if not source:
+        return jsonify({"error": "Integração inválida ou desativada."}), 401
 
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -1366,10 +1365,12 @@ def api_capture_lead():
     modality = clean_text(payload.get("modality"), 100)
     state = clean_text(payload.get("state"), 80)
     city = clean_text(payload.get("city"), 120)
-    source_name = clean_text(payload.get("source"), 120)
     consent_contact = payload.get("consent_contact")
     consent_share = payload.get("consent_share")
-    consent_text = clean_text(payload.get("consent_text"), 5000)
+    contact_consent_text = clean_text(payload.get("consent_text"), 5000)
+    share_consent_text = clean_text(
+        payload.get("consent_share_text"), 5000
+    )
 
     if (
         not name
@@ -1377,16 +1378,20 @@ def api_capture_lead():
         or modality not in MODALITIES
         or consent_contact is not True
         or not isinstance(consent_share, bool)
-        or not consent_text
-        or not source_name
+        or not contact_consent_text
+        or (consent_share and not share_consent_text)
     ):
         return jsonify({
             "error": (
                 "Dados obrigatórios inválidos. Informe nome, telefone, "
-                "modalidade, origem, texto de consentimento e autorizações "
-                "explícitas de contato e compartilhamento."
+                "modalidade, consentimento explícito de contato e uma "
+                "autorização separada de compartilhamento quando aplicável."
             )
         }), 400
+
+    consent_text = "Contato: " + contact_consent_text
+    if consent_share:
+        consent_text += "\\nCompartilhamento: " + share_consent_text
 
     duplicate = Lead.query.filter_by(
         phone=phone,
@@ -1394,6 +1399,8 @@ def api_capture_lead():
     ).first()
 
     if duplicate:
+        source.last_received_at = utc_now()
+        db.session.commit()
         return jsonify({
             "status": "duplicate",
             "lead_id": duplicate.id
@@ -1409,7 +1416,7 @@ def api_capture_lead():
         state=state or None,
         city=city or None,
         status="Novo",
-        source=source_name,
+        source=source.name,
         consent_contact=True,
         consent_share=consent_share,
         consent_text=consent_text,
@@ -1418,11 +1425,12 @@ def api_capture_lead():
         updated_at=utc_now()
     )
 
+    source.last_received_at = utc_now()
     db.session.add(lead)
     db.session.flush()
     audit(
         "LEAD_API_RECEBIDO",
-        "Oportunidade recebida pela integração: " + source_name,
+        "Oportunidade recebida pela integração: " + source.name,
         company_id=None,
         user_id=None
     )
@@ -1431,9 +1439,9 @@ def api_capture_lead():
     return jsonify({
         "status": "created",
         "lead_id": lead.id,
+        "source": source.name,
         "distributed": False
     }), 201
-
 
 # ------------------------------------------------------------
 # RECEBIMENTO DE LEADS COM CONSENTIMENTO
