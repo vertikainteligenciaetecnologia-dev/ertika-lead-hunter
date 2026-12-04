@@ -945,7 +945,7 @@ class AccessControlTests(unittest.TestCase):
         token = self.set_csrf()
         with patch.object(hunter, "current_user", return_value=None):
             with patch.object(
-                hunter.User.query,
+                type(hunter.User.query),
                 "filter_by",
                 side_effect=hunter.SQLAlchemyError("database unavailable"),
             ):
