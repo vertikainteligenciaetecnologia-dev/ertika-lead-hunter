@@ -1473,7 +1473,7 @@ def api_capture_lead():
         return jsonify({"status": "duplicate"}), 200
 
     lead = Lead(
-        company_id=None,
+        company_id=campaign.company_id if campaign else None,
         assigned_user_id=None,
         name=name,
         phone=phone,
@@ -4290,7 +4290,7 @@ def toggle_routing_rule(rule_id):
 
 @app.route("/campanhas", methods=["GET", "POST"])
 @login_required
-@roles_required(ROLE_MASTER)
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
 def campaigns():
     if request.method == "POST":
         name = clean_text(request.form.get("name"), 180)
@@ -4307,6 +4307,7 @@ def campaigns():
             name=name, segment=segment, offer=offer,
             description=description, target_profile=target, region=region,
             qualification_questions=questions, status="Ativa",
+            company_id=None if current_user().role == ROLE_MASTER else current_user().company_id,
             created_by=current_user().id, created_at=utc_now(), updated_at=utc_now()
         )
         db.session.add(campaign)
@@ -4316,7 +4317,10 @@ def campaigns():
         flash("Campanha criada. Agora associe uma fonte de captação.", "success")
         return redirect(url_for("campaigns"))
 
-    records = Campaign.query.order_by(Campaign.created_at.desc()).all()
+    campaign_query = Campaign.query
+    if current_user().role != ROLE_MASTER:
+        campaign_query = campaign_query.filter_by(company_id=current_user().company_id)
+    records = campaign_query.order_by(Campaign.created_at.desc()).all()
     rows = ""
     for c in records:
         public_url = url_for("public_campaign_capture", campaign_id=c.id, _external=True)
@@ -4443,11 +4447,14 @@ def public_campaign_capture(campaign_id):
 
 @app.route("/campanhas/<int:campaign_id>/alternar", methods=["POST"])
 @login_required
-@roles_required(ROLE_MASTER)
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
 def toggle_campaign(campaign_id):
     campaign = db.session.get(Campaign, campaign_id)
     if not campaign:
         abort(404)
+    user = current_user()
+    if user.role != ROLE_MASTER and campaign.company_id != user.company_id:
+        abort(403)
     campaign.status = "Pausada" if campaign.status == "Ativa" else "Ativa"
     campaign.updated_at = utc_now()
     audit("CAMPANHA_ATUALIZADA", "{}: {}".format(campaign.name, campaign.status), user_id=current_user().id)
