@@ -1426,6 +1426,10 @@ def api_capture_lead():
     source.last_received_at = utc_now()
     db.session.add(lead)
     db.session.flush()
+    distributed = (
+        distribute_one_lead(lead, actor_id=None)
+        if consent_share else False
+    )
     audit(
         "LEAD_API_RECEBIDO",
         "Oportunidade recebida pela integração: " + source.name,
@@ -1438,7 +1442,7 @@ def api_capture_lead():
         "status": "created",
         "lead_id": lead.id,
         "source": source.name,
-        "distributed": False
+        "distributed": distributed
     }), 201
 
 # ------------------------------------------------------------
@@ -1500,6 +1504,10 @@ def public_capture():
 
         db.session.add(lead)
         db.session.flush()
+        distributed = (
+            distribute_one_lead(lead, actor_id=None)
+            if consent_share else False
+        )
 
         audit(
             "LEAD_CAPTURADO",
@@ -3967,6 +3975,70 @@ def routing():
     return page("Distribuição inteligente", content)
 
 
+def distribute_one_lead(lead, rules=None, actor_id=None):
+    """Distribui uma oportunidade somente com os dois consentimentos."""
+    if (
+        lead.company_id is not None
+        or not lead.consent_contact
+        or not lead.consent_share
+    ):
+        return False
+
+    if rules is None:
+        rules = RoutingRule.query.filter_by(
+            active=True
+        ).order_by(RoutingRule.priority.asc()).all()
+
+    for rule in rules:
+        company = db.session.get(Company, rule.company_id)
+
+        if not company or not company.active:
+            continue
+
+        if rule.modality and rule.modality != lead.modality:
+            continue
+
+        if rule.state and (
+            (lead.state or "").strip().lower()
+            != rule.state.strip().lower()
+        ):
+            continue
+
+        current_count = Lead.query.filter_by(
+            company_id=company.id
+        ).count()
+
+        if company.lead_limit and current_count >= company.lead_limit:
+            continue
+
+        lead.company_id = company.id
+        lead.updated_at = utc_now()
+
+        db.session.add(RoutingLog(
+            lead_id=lead.id,
+            company_id=company.id,
+            rule_id=rule.id,
+            reason=(
+                "Distribuição automática por regra: "
+                + rule.name
+                + ". Consentimento de compartilhamento registrado."
+            ),
+            created_at=utc_now()
+        ))
+
+        audit(
+            "LEAD_DISTRIBUIDO",
+            "Lead {} encaminhado pela regra {}.".format(
+                lead.id, rule.name
+            ),
+            company_id=company.id,
+            user_id=actor_id
+        )
+        return True
+
+    return False
+
+
 @app.route("/distribuicao/executar", methods=["POST"])
 @login_required
 @roles_required(ROLE_MASTER)
@@ -3983,64 +4055,13 @@ def run_routing():
 
     distributed = 0
     skipped = 0
+    actor_id = current_user().id
 
     for lead in candidates:
-        selected_rule = None
-
-        for rule in rules:
-            company = db.session.get(Company, rule.company_id)
-
-            if not company or not company.active:
-                continue
-
-            if rule.modality and rule.modality != lead.modality:
-                continue
-
-            if rule.state and (
-                (lead.state or "").strip().lower()
-                != rule.state.strip().lower()
-            ):
-                continue
-
-            current_count = Lead.query.filter_by(
-                company_id=company.id
-            ).count()
-
-            if company.lead_limit and current_count >= company.lead_limit:
-                continue
-
-            selected_rule = rule
-            break
-
-        if not selected_rule:
+        if distribute_one_lead(lead, rules, actor_id=actor_id):
+            distributed += 1
+        else:
             skipped += 1
-            continue
-
-        lead.company_id = selected_rule.company_id
-        lead.updated_at = utc_now()
-
-        db.session.add(RoutingLog(
-            lead_id=lead.id,
-            company_id=selected_rule.company_id,
-            rule_id=selected_rule.id,
-            reason=(
-                "Distribuição automática por regra: "
-                + selected_rule.name
-                + ". Consentimento de compartilhamento registrado."
-            ),
-            created_at=utc_now()
-        ))
-
-        audit(
-            "LEAD_DISTRIBUIDO",
-            "Lead {} encaminhado pela regra {}.".format(
-                lead.id, selected_rule.name
-            ),
-            company_id=selected_rule.company_id,
-            user_id=current_user().id
-        )
-
-        distributed += 1
 
     db.session.commit()
 
@@ -4051,7 +4072,6 @@ def run_routing():
     )
 
     return redirect(url_for("routing"))
-
 
 # ------------------------------------------------------------
 # INTEGRAÇÕES DE CAPTURA
