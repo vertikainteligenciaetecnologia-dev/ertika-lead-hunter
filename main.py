@@ -4113,7 +4113,9 @@ def integrations():
             token=html.escape(token),
             back=url_for("integrations")
         )
-        return page("Integração criada", content)
+        response = page("Integração criada", content)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     records = LeadSource.query.order_by(
         LeadSource.created_at.desc()
