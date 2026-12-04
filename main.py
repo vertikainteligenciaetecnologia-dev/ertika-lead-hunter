@@ -3961,6 +3961,17 @@ def routing():
 
     for rule in rules:
         company = db.session.get(Company, rule.company_id)
+        action_label = "Desativar" if rule.active else "Ativar"
+        action_html = """
+        <form method="post" action="{url}">
+          {csrf}
+          <button class="btn btn-light" type="submit">{label}</button>
+        </form>
+        """.format(
+            url=url_for("toggle_routing_rule", rule_id=rule.id),
+            csrf=csrf_field(),
+            label=action_label
+        )
         rule_rows += """
         <tr>
           <td>{name}</td>
@@ -3969,6 +3980,7 @@ def routing():
           <td>{state}</td>
           <td>{priority}</td>
           <td>{active}</td>
+          <td>{action}</td>
         </tr>
         """.format(
             name=html.escape(rule.name),
@@ -3976,7 +3988,8 @@ def routing():
             modality=html.escape(rule.modality or "Todas"),
             state=html.escape(rule.state or "Todos"),
             priority=rule.priority,
-            active="Ativa" if rule.active else "Inativa"
+            active="Ativa" if rule.active else "Inativa",
+            action=action_html
         )
 
     companies_list = Company.query.filter_by(active=True).all()
@@ -4027,7 +4040,7 @@ def routing():
         <table>
           <thead>
             <tr><th>Regra</th><th>Destino</th><th>Modalidade</th>
-            <th>Estado</th><th>Prioridade</th><th>Status</th></tr>
+            <th>Estado</th><th>Prioridade</th><th>Status</th><th>Ação</th></tr>
           </thead>
           <tbody>{rows}</tbody>
         </table>
@@ -4160,6 +4173,35 @@ def run_routing():
     )
 
     return redirect(url_for("routing"))
+
+
+@app.route("/distribuicao/regras/<int:rule_id>/alternar", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def toggle_routing_rule(rule_id):
+    rule = db.session.get(RoutingRule, rule_id)
+    if not rule:
+        abort(404)
+
+    rule.active = not rule.active
+    audit(
+        "REGRA_DISTRIBUICAO_ATUALIZADA",
+        "{}: {}".format(
+            rule.name,
+            "Ativada" if rule.active else "Desativada"
+        ),
+        company_id=rule.company_id,
+        user_id=current_user().id
+    )
+    db.session.commit()
+    flash(
+        "Regra {}.".format(
+            "ativada" if rule.active else "desativada"
+        ),
+        "success"
+    )
+    return redirect(url_for("routing"))
+
 
 # ------------------------------------------------------------
 # INTEGRAÇÕES DE CAPTURA
