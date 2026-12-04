@@ -53,7 +53,7 @@ Se `consent_share` for `true`, envie também `consent_share_text` com o texto es
 - `400`: dados ou consentimentos ausentes/inválidos.
 - `401`: token inválido ou fonte desativada.
 
-A API não distribui o lead automaticamente. A distribuição continua sendo uma ação MASTER e só considera oportunidades com autorização explícita de contato **e** compartilhamento, respeitando as regras ativas e os limites das empresas.
+Quando as duas autorizações forem verdadeiras, a plataforma tenta distribuir o lead automaticamente se houver regra ativa compatível e capacidade na empresa. Se não houver destino válido, ele permanece na fila central. O MASTER também pode executar a distribuição manual da fila; em ambos os casos, só são encaminhadas oportunidades com autorização explícita de contato **e** compartilhamento.
 
 ## Segurança e implantação
 
