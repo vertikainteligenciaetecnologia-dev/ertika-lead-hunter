@@ -270,9 +270,13 @@ class AccessControlTests(unittest.TestCase):
         )
         hunter.db.session.commit()
         self.login_as(self.admin_a)
+        page = self.client.get(f"/lead/{self.lead_a_assigned.id}")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
         response = self.client.post(
             f"/lead/{self.lead_a_assigned.id}",
             data={
+                "_csrf_token": token,
                 "status": "Novo",
                 "notes": "Tentativa inválida",
                 "assigned_user_id": str(collaborator_b.id),
