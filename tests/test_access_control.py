@@ -1057,5 +1057,63 @@ class AccessControlTests(unittest.TestCase):
             hunter.db.session.get(hunter.User, self.admin_a.id).active
         )
 
+
+    def test_master_can_activate_and_deactivate_routing_rule(self):
+        rule = hunter.RoutingRule(
+            name="Regra controlada",
+            company_id=self.company_a.id,
+            modality=hunter.MODALITIES[0],
+            active=True,
+            priority=1,
+        )
+        hunter.db.session.add(rule)
+        hunter.db.session.commit()
+
+        self.login_as(self.master)
+        page = self.client.get("/distribuicao")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/distribuicao/regras/{rule.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(
+            hunter.db.session.get(hunter.RoutingRule, rule.id).active
+        )
+
+        page = self.client.get("/distribuicao")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/distribuicao/regras/{rule.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            hunter.db.session.get(hunter.RoutingRule, rule.id).active
+        )
+
+    def test_non_master_cannot_toggle_routing_rule(self):
+        rule = hunter.RoutingRule(
+            name="Regra protegida",
+            company_id=self.company_a.id,
+            modality=hunter.MODALITIES[0],
+            active=True,
+            priority=1,
+        )
+        hunter.db.session.add(rule)
+        hunter.db.session.commit()
+
+        self.login_as(self.admin_a)
+        page = self.client.get("/painel")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/distribuicao/regras/{rule.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(
+            hunter.db.session.get(hunter.RoutingRule, rule.id).active
+        )
+
 if __name__ == "__main__":
     unittest.main()
