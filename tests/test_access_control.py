@@ -1104,8 +1104,7 @@ class AccessControlTests(unittest.TestCase):
         hunter.db.session.commit()
 
         self.login_as(self.admin_a)
-        page = self.client.get("/painel")
-        token = self.csrf_from(page)
+        token = self.set_csrf()
         response = self.client.post(
             f"/distribuicao/regras/{rule.id}/alternar",
             data={"_csrf_token": token},
