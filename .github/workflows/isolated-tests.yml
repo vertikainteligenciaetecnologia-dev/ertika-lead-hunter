@@ -1,16 +1,22 @@
 name: Isolated application tests
 
-on:
+'on':
   push:
     branches:
       - audit/lead-hunter-safe-review
   pull_request:
     branches:
       - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  access-control:
+  validate:
+    name: Compile and run isolated tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       DATABASE_URL: sqlite:///:memory:
       SECRET_KEY: test-only-secret-key
@@ -21,9 +27,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Run isolated access-control tests
+      - name: Check Python syntax
+        run: python -m compileall -q main.py tests
+      - name: Run isolated application tests
         run: python -m unittest discover -s tests -v
