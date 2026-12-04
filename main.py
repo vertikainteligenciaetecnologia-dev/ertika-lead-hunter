@@ -12,6 +12,7 @@ import json
 import secrets
 import logging
 import math
+import hashlib
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from datetime import datetime, timedelta, timezone
@@ -395,6 +396,17 @@ class Lead(db.Model):
 
     company = db.relationship("Company")
     assigned_user = db.relationship("User")
+
+
+class LeadSource(db.Model):
+    __tablename__ = "lead_sources"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    active = db.Column(db.Boolean, default=True, nullable=False)
+    last_received_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=utc_now)
 
 
 class ContactLog(db.Model):
