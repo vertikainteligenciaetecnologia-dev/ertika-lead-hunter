@@ -2795,19 +2795,31 @@ def create_company():
     if request.method == "POST":
         name = clean_text(request.form.get("name"), 180)
 
+        document = clean_text(request.form.get("document"), 30) or None
+        monthly_fee = money_value(request.form.get("monthly_fee"))
+        lead_limit = safe_int(request.form.get("lead_limit"), 100)
+
         if not name:
             flash("Informe o nome da empresa.", "warning")
             return redirect(url_for("create_company"))
 
+        if document and Company.query.filter_by(document=document).first():
+            flash("Este CNPJ ou documento já está cadastrado.", "warning")
+            return redirect(url_for("create_company"))
+
+        if monthly_fee < 0 or lead_limit is None or lead_limit < 0:
+            flash("Mensalidade e limite de leads não podem ser negativos.", "warning")
+            return redirect(url_for("create_company"))
+
         company = Company(
             name=name,
-            document=clean_text(request.form.get("document"), 30) or None,
+            document=document,
             email=normalize_email(request.form.get("email")) or None,
             phone=clean_text(request.form.get("phone"), 40),
             contact_name=clean_text(request.form.get("contact_name"), 180),
             plan_name=clean_text(request.form.get("plan_name"), 100) or "Inicial",
-            monthly_fee=money_value(request.form.get("monthly_fee")),
-            lead_limit=safe_int(request.form.get("lead_limit"), 100),
+            monthly_fee=monthly_fee,
+            lead_limit=lead_limit,
             active=True,
             contract_status="Pendente",
             created_at=utc_now()
@@ -3036,8 +3048,9 @@ def create_user():
             if role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
                 abort(400)
 
-            if not company_id or not db.session.get(Company, company_id):
-                flash("Selecione uma empresa válida.", "warning")
+            company = db.session.get(Company, company_id) if company_id else None
+            if not company or not company.active:
+                flash("Selecione uma empresa ativa.", "warning")
                 return redirect(url_for("create_user"))
 
         else:
@@ -3187,10 +3200,13 @@ def create_contract():
     if request.method == "POST":
         if user.role == ROLE_MASTER:
             company_id = safe_int(request.form.get("company_id"))
-            if not company_id or not db.session.get(Company, company_id):
-                abort(400)
+            company = db.session.get(Company, company_id) if company_id else None
         else:
             company_id = user.company_id
+            company = db.session.get(Company, company_id) if company_id else None
+
+        if not company or not company.active:
+            abort(400, description="A empresa selecionada precisa estar ativa.")
 
         title = clean_text(request.form.get("title"), 180)
 
@@ -3406,10 +3422,13 @@ def create_invoice():
 
         if user.role == ROLE_MASTER:
             company_id = safe_int(request.form.get("company_id"))
-            if not company_id or not db.session.get(Company, company_id):
-                abort(400)
+            company = db.session.get(Company, company_id) if company_id else None
         else:
             company_id = user.company_id
+            company = db.session.get(Company, company_id) if company_id else None
+
+        if not company or not company.active:
+            abort(400, description="A empresa selecionada precisa estar ativa.")
 
         if not description or amount <= 0 or not due_date:
             flash("Preencha descrição, valor e vencimento corretamente.", "warning")
