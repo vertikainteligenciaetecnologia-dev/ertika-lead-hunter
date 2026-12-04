@@ -2903,11 +2903,18 @@ def company_detail(company_id):
         if current_user().role != ROLE_MASTER:
             abort(403)
 
-        company.name = clean_text(request.form.get("name"), 180)
+        new_name = clean_text(request.form.get("name"), 180)
+        new_monthly_fee = money_value(request.form.get("monthly_fee"))
+
+        if not new_name or new_monthly_fee < 0:
+            flash("Informe um nome e uma mensalidade válida (não negativa).", "warning")
+            return redirect(url_for("company_detail", company_id=company.id))
+
+        company.name = new_name
         company.email = normalize_email(request.form.get("email"))
         company.phone = clean_text(request.form.get("phone"), 40)
         company.plan_name = clean_text(request.form.get("plan_name"), 100)
-        company.monthly_fee = money_value(request.form.get("monthly_fee"))
+        company.monthly_fee = new_monthly_fee
         company.active = request.form.get("active") == "yes"
 
         audit(
