@@ -1311,6 +1311,115 @@ def landing():
 
 
 # ------------------------------------------------------------
+# WEBHOOK PARA INTEGRAÇÕES AUTORIZADAS
+# Token configurado em LEAD_CAPTURE_API_TOKEN no ambiente.
+# Nunca distribui automaticamente sem consentimento de compartilhamento.
+# ------------------------------------------------------------
+
+@app.route("/api/v1/leads", methods=["POST"])
+def api_capture_lead():
+    expected_token = (
+        app.config.get("LEAD_CAPTURE_API_TOKEN")
+        or os.getenv("LEAD_CAPTURE_API_TOKEN", "")
+    ).strip()
+
+    if not expected_token:
+        return jsonify({
+            "error": "Integração não configurada."
+        }), 503
+
+    authorization = request.headers.get("Authorization", "")
+    provided_token = (
+        authorization[7:].strip()
+        if authorization.lower().startswith("bearer ")
+        else ""
+    )
+
+    if not provided_token or not secrets.compare_digest(
+        provided_token, expected_token
+    ):
+        return jsonify({"error": "Não autorizado."}), 401
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Envie um objeto JSON válido."}), 400
+
+    name = clean_text(payload.get("name"), 180)
+    phone = normalize_phone(payload.get("phone"))
+    email = normalize_email(payload.get("email")) or None
+    modality = clean_text(payload.get("modality"), 100)
+    state = clean_text(payload.get("state"), 80)
+    city = clean_text(payload.get("city"), 120)
+    source_name = clean_text(payload.get("source"), 120)
+    consent_contact = payload.get("consent_contact")
+    consent_share = payload.get("consent_share")
+    consent_text = clean_text(payload.get("consent_text"), 5000)
+
+    if (
+        not name
+        or len(phone) < 10
+        or modality not in MODALITIES
+        or consent_contact is not True
+        or not isinstance(consent_share, bool)
+        or not consent_text
+        or not source_name
+    ):
+        return jsonify({
+            "error": (
+                "Dados obrigatórios inválidos. Informe nome, telefone, "
+                "modalidade, origem, texto de consentimento e autorizações "
+                "explícitas de contato e compartilhamento."
+            )
+        }), 400
+
+    duplicate = Lead.query.filter_by(
+        phone=phone,
+        company_id=None
+    ).first()
+
+    if duplicate:
+        return jsonify({
+            "status": "duplicate",
+            "lead_id": duplicate.id
+        }), 200
+
+    lead = Lead(
+        company_id=None,
+        assigned_user_id=None,
+        name=name,
+        phone=phone,
+        email=email,
+        modality=modality,
+        state=state or None,
+        city=city or None,
+        status="Novo",
+        source=source_name,
+        consent_contact=True,
+        consent_share=consent_share,
+        consent_text=consent_text,
+        consent_at=utc_now(),
+        created_at=utc_now(),
+        updated_at=utc_now()
+    )
+
+    db.session.add(lead)
+    db.session.flush()
+    audit(
+        "LEAD_API_RECEBIDO",
+        "Oportunidade recebida pela integração: " + source_name,
+        company_id=None,
+        user_id=None
+    )
+    db.session.commit()
+
+    return jsonify({
+        "status": "created",
+        "lead_id": lead.id,
+        "distributed": False
+    }), 201
+
+
+# ------------------------------------------------------------
 # RECEBIMENTO DE LEADS COM CONSENTIMENTO
 # ------------------------------------------------------------
 
