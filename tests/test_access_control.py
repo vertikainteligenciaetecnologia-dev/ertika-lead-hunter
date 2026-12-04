@@ -1,4 +1,5 @@
 import os
+import re
 import unittest
 
 # The test process always uses an isolated in-memory database.
@@ -107,6 +108,14 @@ class AccessControlTests(unittest.TestCase):
         with self.client.session_transaction() as sess:
             sess["uid"] = user.id
 
+    def csrf_from(self, response):
+        match = re.search(
+            rb'name="_csrf_token" value="([^"]+)"',
+            response.data
+        )
+        self.assertIsNotNone(match, "Token CSRF não encontrado no formulário")
+        return match.group(1).decode("utf-8")
+
     def test_admin_sees_only_own_company_leads(self):
         self.login_as(self.admin_a)
         response = self.client.get("/leads")
@@ -165,6 +174,68 @@ class AccessControlTests(unittest.TestCase):
 
     def test_brazilian_currency_format_is_parsed(self):
         self.assertEqual(hunter.money_value("R$ 1.234,56"), 1234.56)
+
+    def test_contract_form_creates_a_real_contract(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/contratos/novo")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/contratos/novo",
+            data={
+                "_csrf_token": token,
+                "title": "Contrato de teste",
+                "status": "Ativo",
+                "amount": "123,45",
+                "start_date": "2026-01-01",
+                "end_date": "2027-01-01",
+                "notes": "Teste isolado",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        contract = hunter.Contract.query.one()
+        self.assertEqual(contract.company_id, self.company_a.id)
+        self.assertEqual(contract.title, "Contrato de teste")
+        self.assertEqual(contract.amount, 123.45)
+
+    def test_contract_form_rejects_forged_status(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/contratos/novo")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/contratos/novo",
+            data={
+                "_csrf_token": token,
+                "title": "Contrato inválido",
+                "status": "APROVADO_POR_FORA",
+                "amount": "100,00",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(hunter.Contract.query.count(), 0)
+
+    def test_invoice_payment_button_records_payment(self):
+        self.login_as(self.admin_a)
+        invoice = hunter.Invoice(
+            company_id=self.company_a.id,
+            description="Cobrança de teste",
+            amount=250.00,
+            due_date=hunter.utc_now().date(),
+            status="Aberta",
+        )
+        hunter.db.session.add(invoice)
+        hunter.db.session.commit()
+        page = self.client.get("/financeiro")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/financeiro/{invoice.id}/pago",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(invoice)
+        self.assertEqual(invoice.status, "Pago")
+        self.assertIsNotNone(invoice.paid_at)
 
 
 if __name__ == "__main__":
