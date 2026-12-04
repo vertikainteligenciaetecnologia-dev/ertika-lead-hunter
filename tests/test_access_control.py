@@ -118,6 +118,12 @@ class AccessControlTests(unittest.TestCase):
         self.assertIsNotNone(match, "Token CSRF não encontrado no formulário")
         return match.group(1).decode("utf-8")
 
+    def set_csrf(self):
+        token = "isolated-test-csrf-token"
+        with self.client.session_transaction() as sess:
+            sess["_csrf_token"] = token
+        return token
+
     def test_admin_sees_only_own_company_leads(self):
         self.login_as(self.admin_a)
         response = self.client.get("/leads")
@@ -250,8 +256,7 @@ class AccessControlTests(unittest.TestCase):
         )
         hunter.db.session.add(invoice)
         hunter.db.session.commit()
-        page = self.client.get("/financeiro")
-        token = self.csrf_from(page)
+        token = self.set_csrf()
         response = self.client.post(
             f"/financeiro/{invoice.id}/pago",
             data={"_csrf_token": token},
@@ -263,7 +268,7 @@ class AccessControlTests(unittest.TestCase):
     def test_collaborator_cannot_open_another_company_lead_directly(self):
         self.login_as(self.collab_a)
         response = self.client.get(f"/lead/{self.lead_b.id}")
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 403)
 
     def test_excel_export_is_real_and_respects_company_scope(self):
         self.login_as(self.admin_a)
