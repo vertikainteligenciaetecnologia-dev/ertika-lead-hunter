@@ -4223,6 +4223,7 @@ def add_missing_columns():
             "must_change_password": "BOOLEAN DEFAULT FALSE"
         },
         "leads": {
+            "city": "VARCHAR(120)",
             "notes": "TEXT",
             "consent_contact": "BOOLEAN DEFAULT FALSE",
             "consent_share": "BOOLEAN DEFAULT FALSE",
