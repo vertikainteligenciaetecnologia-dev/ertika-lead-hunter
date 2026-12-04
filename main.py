@@ -13,6 +13,7 @@ import secrets
 import logging
 import math
 from openpyxl import Workbook
+from openpyxl.styles import Font
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import urlparse
@@ -2783,7 +2784,7 @@ def export_leads_xlsx():
     ])
 
     for cell in sheet[1]:
-        cell.font = __import__("openpyxl").styles.Font(bold=True)
+        cell.font = Font(bold=True)
 
     for lead in records:
         sheet.append([
