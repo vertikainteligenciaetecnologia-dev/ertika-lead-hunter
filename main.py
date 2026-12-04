@@ -1408,6 +1408,9 @@ def api_capture_lead():
         payload.get("consent_share_text"), 5000
     )
 
+    if campaign and campaign.status != "Ativa":
+        return jsonify({"error": "A campanha está pausada ou inativa."}), 409
+
     if (
         not name
         or len(phone) < 10
@@ -4316,13 +4319,16 @@ def campaigns():
     records = Campaign.query.order_by(Campaign.created_at.desc()).all()
     rows = ""
     for c in records:
+        public_url = url_for("public_campaign_capture", campaign_id=c.id, _external=True)
         rows += """<tr><td>{name}</td><td>{segment}</td><td>{offer}</td>
         <td>{region}</td><td>{status}</td><td>{count}</td><td>
+        <a href="{public_url}" target="_blank" rel="noopener">Abrir formulário</a><br>
         <form method="post" action="{toggle}">{csrf}<button class="btn btn-light" type="submit">{action}</button></form>
         </td></tr>""".format(
             name=html.escape(c.name), segment=html.escape(c.segment),
             offer=html.escape(c.offer), region=html.escape(c.region or "Não definida"),
             status=html.escape(c.status), count=Lead.query.filter_by(campaign_id=c.id).count(),
+            public_url=html.escape(public_url),
             toggle=url_for("toggle_campaign", campaign_id=c.id), csrf=csrf_field(),
             action="Pausar" if c.status == "Ativa" else "Ativar"
         )
@@ -4347,6 +4353,91 @@ def campaigns():
       <tbody>{rows}</tbody></table></div></div>
     """.format(csrf=csrf_field(), rows=rows or '<tr><td colspan="7">Nenhuma campanha cadastrada.</td></tr>')
     return page("Campanhas de captação", content)
+
+
+@app.route("/campanha/<int:campaign_id>/interesse", methods=["GET", "POST"])
+def public_campaign_capture(campaign_id):
+    campaign = db.session.get(Campaign, campaign_id)
+    if not campaign or campaign.status != "Ativa":
+        return "Esta campanha não está recebendo solicitações no momento.", 404
+
+    if request.method == "POST":
+        name = clean_text(request.form.get("name"), 180)
+        phone = normalize_phone(request.form.get("phone"))
+        email = normalize_email(request.form.get("email")) or None
+        city = clean_text(request.form.get("city"), 120)
+        state = clean_text(request.form.get("state"), 80)
+        need = clean_text(request.form.get("need"), 1000)
+        consent_contact = request.form.get("consent_contact") == "yes"
+        consent_share = request.form.get("consent_share") == "yes"
+        if not name or len(phone) < 10 or not consent_contact:
+            flash("Informe nome, telefone válido e autorização para responder à sua solicitação.", "warning")
+        else:
+            duplicate = Lead.query.filter_by(phone=phone, campaign_id=campaign.id).first()
+            if duplicate:
+                flash("Já recebemos uma solicitação com este telefone para esta campanha.", "success")
+            else:
+                contact_text = (
+                    "Autorizo contato da equipe responsável exclusivamente para "
+                    "responder à solicitação enviada na campanha: " + campaign.name
+                )
+                if consent_share:
+                    contact_text += (
+                        "\nAutorizo separadamente o compartilhamento com empresa parceira "
+                        "para atendimento desta solicitação."
+                    )
+                score = 30 + 25 + 15 + (10 if email else 0) + (20 if need else 0)
+                lead = Lead(
+                    company_id=campaign.company_id,
+                    assigned_user_id=None,
+                    name=name, phone=phone, email=email,
+                    state=state or None, city=city or None,
+                    modality=campaign.offer, campaign_id=campaign.id,
+                    vertical=campaign.segment, source="Formulário público da campanha",
+                    qualification_data=json.dumps({"necessidade": need}, ensure_ascii=False),
+                    quality_score=min(100, score),
+                    status="Novo", consent_contact=True,
+                    consent_share=consent_share,
+                    consent_text=contact_text, consent_at=utc_now(),
+                    created_at=utc_now(), updated_at=utc_now()
+                )
+                db.session.add(lead)
+                db.session.flush()
+                if consent_share:
+                    distribute_one_lead(lead, actor_id=None)
+                audit("LEAD_FORMULARIO_CAMPANHA", "Solicitação recebida na campanha: " + campaign.name,
+                      company_id=campaign.company_id, user_id=None)
+                db.session.commit()
+                flash("Solicitação recebida. A equipe responsável poderá entrar em contato.", "success")
+                return redirect(url_for("public_campaign_capture", campaign_id=campaign.id))
+
+    return render_template_string("""
+    <!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{{ campaign.name }} — Vértika</title><style>{{ style|safe }}</style></head>
+    <body><header class="topbar"><div class="brand"><div class="brand-mark">V</div>
+    <div>VÉRTIKA<small>OPORTUNIDADES</small></div></div></header>
+    <main class="public-section"><div class="panel">
+      <div class="muted">{{ campaign.segment }}</div><h1>{{ campaign.offer }}</h1>
+      <h3>{{ campaign.name }}</h3><p>{{ campaign.description or "Preencha seus dados para solicitar informações." }}</p>
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
+      {% endwith %}
+      <form method="post">
+        <label>Nome completo *</label><input name="name" maxlength="180" required>
+        <div class="grid"><div><label>Telefone com DDD *</label><input name="phone" required maxlength="30"></div>
+        <div><label>E-mail</label><input name="email" type="email" maxlength="180"></div></div>
+        <div class="grid"><div><label>Cidade</label><input name="city" maxlength="120"></div>
+        <div><label>Estado</label><input name="state" maxlength="80"></div></div>
+        <label>Conte um pouco sobre o que precisa</label><textarea name="need" maxlength="1000"></textarea>
+        <label class="consent"><input type="checkbox" name="consent_contact" value="yes" required>
+          <span>Autorizo a equipe responsável por esta campanha a entrar em contato para responder à minha solicitação. *</span></label>
+        <label class="consent"><input type="checkbox" name="consent_share" value="yes">
+          <span>Autorizo separadamente o compartilhamento dos meus dados com empresa parceira para atendimento desta solicitação. Esta autorização é opcional.</span></label>
+        <button class="btn btn-primary" type="submit">Enviar solicitação</button>
+      </form>
+    </div></main></body></html>
+    """, campaign=campaign, style=STYLE)
 
 
 @app.route("/campanhas/<int:campaign_id>/alternar", methods=["POST"])
