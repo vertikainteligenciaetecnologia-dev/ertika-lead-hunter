@@ -1002,6 +1002,7 @@ def navigation_items(user):
     items = [
         ("Painel", "dashboard"),
         ("Leads", "leads"),
+        ("Calculadora de redução de juros", "interest_calculator"),
         ("Pesquisa global", "global_search"),
         ("Central de Ajuda", "help_center")
     ]
@@ -3871,6 +3872,83 @@ def change_password():
 # ------------------------------------------------------------
 # MONITORAMENTO
 # ------------------------------------------------------------
+
+
+@app.route("/calculadora-reducao-juros")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
+def interest_calculator():
+    content = """
+    <div class="panel">
+      <h3>Simulação de redução de juros do financiamento</h3>
+      <p class="muted">Compare a parcela estimada atual com uma taxa mensal menor.</p>
+      <div class="grid">
+        <div><label>Saldo devedor atual (R$)</label><input id="principal" type="number" min="0.01" step="0.01" placeholder="85000"></div>
+        <div><label>Parcelas restantes</label><input id="months" type="number" min="1" max="600" step="1" placeholder="48"></div>
+        <div><label>Taxa atual ao mês (%)</label><input id="currentRate" type="number" min="0" max="100" step="0.01" placeholder="2.4"></div>
+        <div><label>Nova taxa ao mês (%)</label><input id="newRate" type="number" min="0" max="100" step="0.01" placeholder="1.5"></div>
+      </div>
+      <button type="button" class="btn btn-primary" style="margin-top:16px" onclick="calculateInterestReduction()">Calcular redução</button>
+      <button type="button" class="btn btn-light" style="margin-top:16px" onclick="resetInterestCalculator()">Limpar</button>
+      <div id="calculatorError" class="flash error" hidden></div>
+    </div>
+    <div id="calculatorResults" class="panel" hidden aria-live="polite">
+      <h3>Resultado estimado</h3>
+      <div class="grid">
+        <div><div class="muted">Parcela atual estimada</div><strong id="currentPayment"></strong></div>
+        <div><div class="muted">Nova parcela estimada</div><strong id="newPayment"></strong></div>
+        <div><div class="muted">Redução mensal</div><strong id="monthlySaving"></strong></div>
+        <div><div class="muted">Redução total estimada</div><strong id="totalSaving"></strong></div>
+      </div>
+      <p id="calculatorSummary"></p>
+      <p class="muted" style="font-size:12px">Estimativa pelo sistema Price. Não inclui seguros, tarifas, impostos, CET ou custos de portabilidade. O resultado real depende da análise do contrato e da proposta da instituição financeira; não é promessa de economia.</p>
+    </div>
+    <script>
+    (function () {
+      function money(v) { return Number(v).toLocaleString("pt-BR", {style:"currency",currency:"BRL"}); }
+      function payment(p, r, n) {
+        if (r === 0) return p / n;
+        var f = Math.pow(1 + r, n);
+        return p * r * f / (f - 1);
+      }
+      window.calculateInterestReduction = function () {
+        var p = Number(document.getElementById("principal").value);
+        var n = Number(document.getElementById("months").value);
+        var oldRate = Number(document.getElementById("currentRate").value) / 100;
+        var newRate = Number(document.getElementById("newRate").value) / 100;
+        var err = document.getElementById("calculatorError");
+        var out = document.getElementById("calculatorResults");
+        err.hidden = true; out.hidden = true;
+        if (!Number.isFinite(p) || p <= 0 || !Number.isInteger(n) || n < 1 || n > 600 ||
+            !Number.isFinite(oldRate) || oldRate < 0 || oldRate > 1 ||
+            !Number.isFinite(newRate) || newRate < 0 || newRate > 1) {
+          err.textContent = "Informe saldo maior que zero, prazo de 1 a 600 parcelas e taxas entre 0% e 100% ao mês.";
+          err.hidden = false; return;
+        }
+        if (newRate >= oldRate) {
+          err.textContent = "A nova taxa precisa ser menor que a taxa atual para simular redução.";
+          err.hidden = false; return;
+        }
+        var a = payment(p, oldRate, n), b = payment(p, newRate, n);
+        var m = a - b, total = m * n;
+        document.getElementById("currentPayment").textContent = money(a);
+        document.getElementById("newPayment").textContent = money(b);
+        document.getElementById("monthlySaving").textContent = money(m);
+        document.getElementById("totalSaving").textContent = money(total);
+        document.getElementById("calculatorSummary").textContent =
+          "Economia estimada de " + money(m) + " por mês e " + money(total) + " no prazo informado, antes de custos adicionais.";
+        out.hidden = false;
+      };
+      window.resetInterestCalculator = function () {
+        ["principal","months","currentRate","newRate"].forEach(function(id) { document.getElementById(id).value = ""; });
+        document.getElementById("calculatorError").hidden = true;
+        document.getElementById("calculatorResults").hidden = true;
+      };
+    })();
+    </script>
+    """
+    return page("Calculadora de redução de juros", content)
+
 
 @app.route("/health")
 def health():
