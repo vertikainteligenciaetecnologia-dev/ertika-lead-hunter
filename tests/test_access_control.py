@@ -646,6 +646,28 @@ class AccessControlTests(unittest.TestCase):
             1,
         )
 
+    def test_webhook_deduplicates_without_exposing_other_tenant_record(self):
+        self.create_source("Fonte de campanha", "dedupe-token")
+        response = self.client.post(
+            "/api/v1/leads",
+            json={
+                "name": "Pessoa duplicada",
+                "phone": self.lead_b.phone,
+                "modality": hunter.MODALITIES[0],
+                "consent_contact": True,
+                "consent_share": False,
+                "consent_text": "Autorizo contato.",
+            },
+            headers={"Authorization": "Bearer dedupe-token"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["status"], "duplicate")
+        self.assertNotIn("lead_id", response.get_json())
+        self.assertEqual(
+            hunter.Lead.query.filter_by(phone=self.lead_b.phone).count(),
+            1,
+        )
+
     def test_lead_webhook_rejects_missing_consent_or_bad_token(self):
         self.create_source("Integração teste", "test-integration-token")
         payload = {
