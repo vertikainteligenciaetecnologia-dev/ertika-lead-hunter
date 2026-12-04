@@ -1,3 +1,4332 @@
+# ============================================================
+# VÉRTIKA LEAD HUNTER
+# PARTE 1/4 — BASE, CONFIGURAÇÃO, MODELOS E SEGURANÇA
+# Projeto independente da Central Vértika CRM
+# ============================================================
+
+import os
+import re
+import csv
+import io
+import json
+import secrets
+import logging
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+from urllib.parse import urlparse
+
+from flask import (
+    Flask, request, redirect, url_for, session,
+    flash, render_template_string, jsonify, Response,
+    abort, make_response
+)
+from flask_sqlalchemy import SQLAlchemy
+from werkzeug.security import generate_password_hash, check_password_hash
+from sqlalchemy import or_, and_, inspect, text as sql_text
+from sqlalchemy.exc import SQLAlchemyError
+
+# ------------------------------------------------------------
+# CONFIGURAÇÃO
+# ------------------------------------------------------------
+
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace(
+        "postgres://", "postgresql://", 1
+    )
+
+if not DATABASE_URL:
+    DATABASE_URL = "sqlite:///" + os.path.join(
+        BASE_DIR, "lead_hunter.db"
+    )
+
+SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
+
+if not SECRET_KEY:
+    if os.getenv("RENDER") or os.getenv("PRODUCTION"):
+        raise RuntimeError(
+            "Configure SECRET_KEY nas variáveis de ambiente."
+        )
+    SECRET_KEY = secrets.token_hex(32)
+
+app = Flask(__name__)
+
+app.config.update(
+    SECRET_KEY=SECRET_KEY,
+    SQLALCHEMY_DATABASE_URI=DATABASE_URL,
+    SQLALCHEMY_TRACK_MODIFICATIONS=False,
+    SQLALCHEMY_ENGINE_OPTIONS={
+        "pool_pre_ping": True
+    },
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=bool(
+        os.getenv("RENDER") or os.getenv("PRODUCTION")
+    ),
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    MAX_CONTENT_LENGTH=10 * 1024 * 1024
+)
+
+db = SQLAlchemy(app)
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("vertika_lead_hunter")
+
+# ------------------------------------------------------------
+# CONSTANTES
+# ------------------------------------------------------------
+
+ROLE_MASTER = "MASTER"
+ROLE_ADMIN = "COMPANY_ADMIN"
+ROLE_COLLABORATOR = "COLLABORATOR"
+
+LEAD_STATUSES = [
+    "Novo",
+    "Em contato",
+    "Qualificado",
+    "Proposta",
+    "Convertido",
+    "Perdido"
+]
+
+MODALITIES = [
+    "Veículo",
+    "Imobiliário",
+    "Empréstimo pessoal",
+    "Consignado",
+    "Empresarial",
+    "Portabilidade",
+    "Renegociação",
+    "Revisão de juros",
+    "Outros"
+]
+
+# ------------------------------------------------------------
+# FUNÇÕES GERAIS
+# ------------------------------------------------------------
+
+def utc_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def clean_text(value, limit=500):
+    if value is None:
+        return ""
+    return str(value).strip()[:limit]
+
+
+def normalize_email(value):
+    return clean_text(value, 180).lower()
+
+
+def normalize_phone(value):
+    return re.sub(r"\D", "", clean_text(value, 30))
+
+
+def money_value(value):
+    try:
+        raw = str(value or "0").strip()
+        raw = raw.replace("R$", "").replace(" ", "")
+        if "," in raw:
+            raw = raw.replace(".", "").replace(",", ".")
+        return round(float(raw), 2)
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def format_money(value):
+    try:
+        return (
+            "R$ "
+            + f"{float(value or 0):,.2f}"
+            .replace(",", "X")
+            .replace(".", ",")
+            .replace("X", ".")
+        )
+    except (ValueError, TypeError):
+        return "R$ 0,00"
+
+
+def safe_next_url(target):
+    if not target:
+        return None
+
+    host = urlparse(request.host_url)
+    test = urlparse(urlparse(target).join(host.geturl()))
+
+    if test.scheme in ("http", "https") and test.netloc == host.netloc:
+        return target
+
+    return None
+
+
+def audit(action, details="", company_id=None, user_id=None):
+    try:
+        entry = AuditLog(
+            company_id=company_id,
+            user_id=user_id,
+            action=clean_text(action, 120),
+            details=clean_text(details, 2000),
+            ip_address=clean_text(
+                request.headers.get("X-Forwarded-For")
+                or request.remote_addr,
+                100
+            ),
+            created_at=utc_now()
+        )
+        db.session.add(entry)
+    except Exception:
+        logger.exception("Falha ao registrar auditoria.")
+
+
+def current_user():
+    uid = session.get("uid")
+
+    if not uid:
+        return None
+
+    try:
+        return db.session.get(User, int(uid))
+    except (ValueError, TypeError):
+        return None
+
+
+def current_company():
+    user = current_user()
+
+    if not user or not user.company_id:
+        return None
+
+    return db.session.get(Company, user.company_id)
+
+
+def is_master(user=None):
+    user = user or current_user()
+    return bool(user and user.role == ROLE_MASTER)
+
+
+def login_required(function):
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        user = current_user()
+
+        if not user or not user.active:
+            session.clear()
+            flash("Faça login para continuar.", "warning")
+            return redirect(url_for("login"))
+
+        return function(*args, **kwargs)
+
+    return wrapper
+
+
+def roles_required(*roles):
+    def decorator(function):
+        @wraps(function)
+        @login_required
+        def wrapper(*args, **kwargs):
+            user = current_user()
+
+            if not user or user.role not in roles:
+                abort(403)
+
+            return function(*args, **kwargs)
+
+        return wrapper
+    return decorator
+
+
+def company_scope(query, model, user=None):
+    user = user or current_user()
+
+    if not user:
+        abort(401)
+
+    if user.role == ROLE_MASTER:
+        return query
+
+    if not user.company_id:
+        abort(403)
+
+    return query.filter(model.company_id == user.company_id)
+
+
+def lead_scope(query, user=None):
+    user = user or current_user()
+
+    if not user:
+        abort(401)
+
+    if user.role == ROLE_MASTER:
+        return query
+
+    if not user.company_id:
+        abort(403)
+
+    query = query.filter(Lead.company_id == user.company_id)
+
+    if user.role == ROLE_COLLABORATOR:
+        query = query.filter(Lead.assigned_user_id == user.id)
+
+    return query
+
+
+# ------------------------------------------------------------
+# MODELOS DO BANCO DE DADOS
+# ------------------------------------------------------------
+
+class Company(db.Model):
+    __tablename__ = "companies"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(180), nullable=False)
+    document = db.Column(db.String(30), unique=True)
+    email = db.Column(db.String(180))
+    phone = db.Column(db.String(40))
+    contact_name = db.Column(db.String(180))
+    address = db.Column(db.String(300))
+
+    plan_name = db.Column(db.String(100), default="Inicial")
+    monthly_fee = db.Column(db.Float, default=0)
+    lead_limit = db.Column(db.Integer, default=100)
+
+    active = db.Column(db.Boolean, default=True)
+    contract_status = db.Column(db.String(40), default="Pendente")
+    contract_start = db.Column(db.Date)
+    contract_end = db.Column(db.Date)
+
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+class User(db.Model):
+    __tablename__ = "users"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=True
+    )
+
+    name = db.Column(db.String(180), nullable=False)
+    email = db.Column(db.String(180), unique=True, nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+
+    role = db.Column(
+        db.String(40), nullable=False, default=ROLE_COLLABORATOR
+    )
+
+    active = db.Column(db.Boolean, default=True)
+    must_change_password = db.Column(db.Boolean, default=False)
+
+    last_login = db.Column(db.DateTime)
+    last_seen = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+    company = db.relationship(
+        "Company",
+        backref=db.backref("users", lazy=True)
+    )
+
+    def set_password(self, password):
+        self.password_hash = generate_password_hash(password)
+
+    def verify_password(self, password):
+        return check_password_hash(self.password_hash, password)
+
+
+class Lead(db.Model):
+    __tablename__ = "leads"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=True
+    )
+    assigned_user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=True
+    )
+
+    name = db.Column(db.String(180), nullable=False)
+    email = db.Column(db.String(180))
+    phone = db.Column(db.String(40))
+    state = db.Column(db.String(80))
+    city = db.Column(db.String(120))
+    modality = db.Column(db.String(100))
+
+    status = db.Column(db.String(40), default="Novo")
+    source = db.Column(db.String(120), default="Formulário")
+    notes = db.Column(db.Text)
+
+    consent_contact = db.Column(db.Boolean, default=False)
+    consent_share = db.Column(db.Boolean, default=False)
+    consent_text = db.Column(db.Text)
+    consent_at = db.Column(db.DateTime)
+
+    created_at = db.Column(db.DateTime, default=utc_now)
+    updated_at = db.Column(db.DateTime, default=utc_now)
+
+    company = db.relationship("Company")
+    assigned_user = db.relationship("User")
+
+
+class ContactLog(db.Model):
+    __tablename__ = "contact_logs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    lead_id = db.Column(
+        db.Integer, db.ForeignKey("leads.id"), nullable=False
+    )
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    channel = db.Column(db.String(40), default="Manual")
+    result = db.Column(db.String(120))
+    notes = db.Column(db.Text)
+    next_followup = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+    lead = db.relationship(
+        "Lead",
+        backref=db.backref("contact_logs", lazy=True)
+    )
+    user = db.relationship("User")
+
+
+class Contract(db.Model):
+    __tablename__ = "contracts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=False
+    )
+    title = db.Column(db.String(180), nullable=False)
+    status = db.Column(db.String(50), default="Pendente")
+    amount = db.Column(db.Float, default=0)
+    start_date = db.Column(db.Date)
+    end_date = db.Column(db.Date)
+    notes = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+class Invoice(db.Model):
+    __tablename__ = "invoices"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=False
+    )
+    description = db.Column(db.String(220), nullable=False)
+    amount = db.Column(db.Float, nullable=False, default=0)
+    due_date = db.Column(db.Date, nullable=False)
+    paid_at = db.Column(db.DateTime)
+    status = db.Column(db.String(40), default="Aberta")
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+class AuditLog(db.Model):
+    __tablename__ = "audit_logs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=True
+    )
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=True
+    )
+    action = db.Column(db.String(120), nullable=False)
+    details = db.Column(db.Text)
+    ip_address = db.Column(db.String(100))
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+class RoutingRule(db.Model):
+    __tablename__ = "routing_rules"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(180), nullable=False)
+    modality = db.Column(db.String(100))
+    state = db.Column(db.String(80))
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=False
+    )
+    active = db.Column(db.Boolean, default=True)
+    priority = db.Column(db.Integer, default=10)
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+class RoutingLog(db.Model):
+    __tablename__ = "routing_logs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    lead_id = db.Column(
+        db.Integer, db.ForeignKey("leads.id"), nullable=False
+    )
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=False
+    )
+    rule_id = db.Column(
+        db.Integer, db.ForeignKey("routing_rules.id"), nullable=True
+    )
+    reason = db.Column(db.String(500))
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+class PasswordReset(db.Model):
+    __tablename__ = "password_resets"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    token_hash = db.Column(db.String(255), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    used_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+class HelpArticle(db.Model):
+    __tablename__ = "help_articles"
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(180), nullable=False)
+    category = db.Column(db.String(100))
+    content = db.Column(db.Text, nullable=False)
+    role = db.Column(db.String(40), default="ALL")
+    active = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+# ============================================================
+# FIM DA PARTE 1/4
+# NÃO EXECUTE AINDA. CONTINUE COM A PARTE 2.
+# ============================================================
+# ============================================================
+# VÉRTIKA LEAD HUNTER
+# PARTE 2/4 — INTERFACE, NAVEGAÇÃO, LOGIN E CAPTAÇÃO
+# Cole abaixo da Parte 1
+# ============================================================
+
+import html
+import smtplib
+from email.message import EmailMessage
+
+
+# ------------------------------------------------------------
+# PROTEÇÃO CSRF
+# Todos os formulários POST devem enviar csrf_field()
+# ------------------------------------------------------------
+
+def csrf_token():
+    if "_csrf_token" not in session:
+        session["_csrf_token"] = secrets.token_urlsafe(32)
+    return session["_csrf_token"]
+
+
+def csrf_field():
+    return (
+        '<input type="hidden" name="_csrf_token" value="'
+        + html.escape(csrf_token())
+        + '">'
+    )
+
+
+@app.before_request
+def protect_post_requests():
+    if request.method == "POST":
+        sent = request.form.get("_csrf_token", "")
+        expected = session.get("_csrf_token", "")
+
+        if (
+            not sent
+            or not expected
+            or not secrets.compare_digest(sent, expected)
+        ):
+            abort(400, description="Sessão do formulário expirada. Atualize a página.")
+
+
+# ------------------------------------------------------------
+# ENVIO DE E-MAIL
+# Requer configuração SMTP nas variáveis de ambiente.
+# ------------------------------------------------------------
+
+def send_email(to_address, subject, body):
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_password = os.getenv("SMTP_PASSWORD", "").strip()
+    sender = os.getenv("SMTP_FROM", smtp_user).strip()
+
+    if not all([smtp_host, smtp_user, smtp_password, sender]):
+        logger.warning("SMTP não configurado. E-mail não enviado.")
+        return False
+
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = sender
+    message["To"] = to_address
+    message.set_content(body)
+
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as server:
+            server.starttls()
+            server.login(smtp_user, smtp_password)
+            server.send_message(message)
+        return True
+    except Exception:
+        logger.exception("Falha no envio de e-mail.")
+        return False
+
+
+# ------------------------------------------------------------
+# INTERFACE VISUAL
+# ------------------------------------------------------------
+
+STYLE = """
+:root {
+    --navy: #071426;
+    --navy2: #0d2039;
+    --blue: #1677d2;
+    --blue2: #2497f3;
+    --gold: #d5ad61;
+    --gold2: #f0d69b;
+    --bg: #f3f6fb;
+    --white: #ffffff;
+    --text: #17263a;
+    --muted: #718096;
+    --border: #e3e9f1;
+    --danger: #c74444;
+    --success: #17845b;
+    --shadow: 0 8px 28px rgba(7,20,38,.08);
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Inter, Arial, sans-serif;
+}
+
+a { color: var(--blue); text-decoration: none; }
+
+button, input, select, textarea {
+    font: inherit;
+}
+
+button, .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border: 0;
+    border-radius: 9px;
+    padding: 11px 16px;
+    cursor: pointer;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.btn-primary {
+    color: white;
+    background: linear-gradient(135deg, var(--blue), #0755a4);
+}
+
+.btn-gold {
+    color: #18263a;
+    background: linear-gradient(135deg, var(--gold2), var(--gold));
+}
+
+.btn-light {
+    color: var(--navy);
+    background: #eaf1f8;
+}
+
+.btn-danger {
+    color: white;
+    background: var(--danger);
+}
+
+button:hover, .btn:hover { filter: brightness(1.06); }
+
+input, select, textarea {
+    width: 100%;
+    border: 1px solid var(--border);
+    background: white;
+    color: var(--text);
+    border-radius: 9px;
+    padding: 12px;
+    outline: none;
+}
+
+input:focus, select:focus, textarea:focus {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 3px rgba(22,119,210,.12);
+}
+
+textarea {
+    min-height: 100px;
+    resize: vertical;
+}
+
+label {
+    display: block;
+    margin: 13px 0 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #394b61;
+}
+
+small, .muted { color: var(--muted); }
+
+.topbar {
+    min-height: 68px;
+    background: var(--navy);
+    color: white;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 22px;
+    gap: 15px;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-weight: 900;
+    letter-spacing: .5px;
+}
+
+.brand-mark {
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    border: 2px solid var(--gold);
+    border-radius: 11px;
+    color: var(--gold2);
+    font-size: 20px;
+    font-weight: 900;
+}
+
+.brand small {
+    display: block;
+    color: #aebed0;
+    font-size: 10px;
+    letter-spacing: 1.4px;
+    margin-top: 3px;
+}
+
+.top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.top-actions a {
+    color: #e5edf7;
+    padding: 8px 10px;
+    border-radius: 7px;
+    font-size: 13px;
+}
+
+.top-actions a:hover { background: #18324f; }
+
+.layout {
+    display: flex;
+    min-height: calc(100vh - 68px);
+}
+
+.sidebar {
+    width: 245px;
+    flex-shrink: 0;
+    background: var(--navy2);
+    color: white;
+    padding: 18px 12px;
+}
+
+.side-label {
+    color: #8fa7c0;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.4px;
+    padding: 15px 12px 7px;
+    text-transform: uppercase;
+}
+
+.side-link {
+    display: block;
+    padding: 11px 12px;
+    color: #d8e3ef;
+    border-radius: 8px;
+    margin: 3px 0;
+    font-size: 13px;
+}
+
+.side-link:hover {
+    background: #1a3a5e;
+    color: white;
+}
+
+.main {
+    flex: 1;
+    min-width: 0;
+    padding: 26px;
+}
+
+.page-title {
+    font-size: 25px;
+    font-weight: 850;
+    margin: 0 0 6px;
+}
+
+.page-subtitle {
+    color: var(--muted);
+    margin-bottom: 22px;
+    font-size: 14px;
+}
+
+.panel {
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: var(--shadow);
+    margin-bottom: 18px;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.flash {
+    border-radius: 9px;
+    padding: 12px 15px;
+    margin: 10px 0;
+    background: #e8f1fb;
+    color: #174b7e;
+    font-size: 13px;
+}
+
+.flash.error, .flash.danger {
+    background: #fff0f0;
+    color: #9d2828;
+}
+
+.flash.success {
+    background: #e9f7f0;
+    color: #176b49;
+}
+
+.flash.warning {
+    background: #fff6e6;
+    color: #8a5a0a;
+}
+
+.table-wrap { overflow-x: auto; }
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+th, td {
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: middle;
+}
+
+th {
+    color: #5a6b7f;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .6px;
+}
+
+.auth-bg {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 22px;
+    background:
+      radial-gradient(circle at 15% 15%, #1c4770 0, transparent 35%),
+      linear-gradient(135deg, #061326, #102c4a);
+}
+
+.auth-card {
+    width: 100%;
+    max-width: 460px;
+    background: white;
+    padding: 30px;
+    border-radius: 19px;
+    box-shadow: 0 20px 70px rgba(0,0,0,.28);
+}
+
+.auth-brand {
+    text-align: center;
+    margin-bottom: 22px;
+}
+
+.auth-brand .brand-mark {
+    margin: auto auto 12px;
+    width: 54px;
+    height: 54px;
+    font-size: 27px;
+}
+
+.auth-brand h1 {
+    color: var(--navy);
+    margin: 0;
+    font-size: 23px;
+}
+
+.auth-brand p {
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: 1.4px;
+}
+
+.password-wrap { position: relative; }
+
+.password-wrap input { padding-right: 55px; }
+
+.password-toggle {
+    position: absolute;
+    right: 7px;
+    top: 6px;
+    padding: 7px 9px;
+    background: #edf3f9;
+    color: #25435f;
+    font-size: 12px;
+}
+
+.auth-links {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 17px;
+    font-size: 13px;
+}
+
+.hero {
+    padding: 75px 24px;
+    text-align: center;
+    color: white;
+    background:
+      radial-gradient(circle at 80% 20%, #1d5b91 0, transparent 34%),
+      linear-gradient(135deg, #071426, #10375d);
+}
+
+.hero h1 {
+    font-size: clamp(30px, 5vw, 52px);
+    max-width: 850px;
+    margin: 0 auto 15px;
+    line-height: 1.1;
+}
+
+.hero p {
+    color: #d2dfed;
+    max-width: 700px;
+    margin: 0 auto 25px;
+    line-height: 1.7;
+}
+
+.public-section {
+    max-width: 920px;
+    margin: 35px auto;
+    padding: 22px;
+}
+
+.consent {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 15px 0;
+}
+
+.consent input {
+    width: auto;
+    margin-top: 3px;
+}
+
+.help-float {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 20;
+    border-radius: 30px;
+    background: var(--gold);
+    color: #15243a;
+    box-shadow: var(--shadow);
+    padding: 13px 18px;
+    font-weight: 800;
+}
+
+@media(max-width: 850px) {
+    .layout { display: block; }
+    .sidebar {
+        width: 100%;
+        display: flex;
+        overflow-x: auto;
+        padding: 8px;
+        gap: 5px;
+    }
+    .side-label { display: none; }
+    .side-link {
+        white-space: nowrap;
+        margin: 0;
+    }
+    .main { padding: 17px; }
+    .grid { grid-template-columns: 1fr; }
+}
+
+@media(max-width: 520px) {
+    .topbar { align-items: flex-start; }
+    .top-actions { justify-content: flex-end; }
+    .auth-card { padding: 22px; }
+    .hero { padding: 55px 18px; }
+}
+"""
+
+
+# ------------------------------------------------------------
+# NAVEGAÇÃO CONFORME PERFIL
+# ------------------------------------------------------------
+
+def navigation_items(user):
+    items = [
+        ("Painel", "dashboard"),
+        ("Leads", "leads"),
+        ("Pesquisa global", "global_search"),
+        ("Central de Ajuda", "help_center")
+    ]
+
+    if user.role == ROLE_MASTER:
+        items += [
+            ("Empresas", "companies"),
+            ("Usuários", "users"),
+            ("Contratos", "contracts"),
+            ("Financeiro", "finance"),
+            ("Distribuição", "routing"),
+            ("Auditoria", "audit_page")
+        ]
+
+    elif user.role == ROLE_ADMIN:
+        items += [
+            ("Equipe", "users"),
+            ("Contratos", "contracts"),
+            ("Financeiro", "finance")
+        ]
+
+    return items
+
+
+def nav_link(label, endpoint):
+    try:
+        href = url_for(endpoint)
+    except Exception:
+        href = "#"
+
+    return (
+        '<a class="side-link" href="'
+        + html.escape(href)
+        + '">'
+        + html.escape(label)
+        + '</a>'
+    )
+
+
+def page(title, content, user=None):
+    user = user or current_user()
+
+    safe_title = html.escape(str(title))
+    safe_content = content
+
+    if not user:
+        return render_template_string(
+            """
+            <!doctype html>
+            <html lang="pt-BR">
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <title>{{ title }} | Vértika Lead Hunter</title>
+              <style>{{ style|safe }}</style>
+            </head>
+            <body>{{ content|safe }}</body>
+            </html>
+            """,
+            title=safe_title,
+            style=STYLE,
+            content=safe_content
+        )
+
+    nav = "".join(
+        nav_link(label, endpoint)
+        for label, endpoint in navigation_items(user)
+    )
+
+    company = current_company()
+    company_name = company.name if company else "Gestão global"
+
+    top = """
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">V</div>
+        <div>
+          VÉRTIKA
+          <small>LEAD HUNTER</small>
+        </div>
+      </div>
+      <div class="top-actions">
+        <a href="{{ url_for('dashboard') }}">Início</a>
+        <a href="{{ url_for('global_search') }}">Buscar</a>
+        <a href="{{ url_for('help_center') }}">Ajuda</a>
+        <a href="{{ url_for('change_password') }}">Minha senha</a>
+        <a href="{{ url_for('logout') }}">Sair</a>
+      </div>
+    </header>
+    """
+
+    shell = """
+    {{ top|safe }}
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="side-label">Menu principal</div>
+        {{ nav|safe }}
+      </aside>
+      <main class="main">
+        <div class="muted" style="font-size:12px;margin-bottom:9px">
+          {{ company_name }} · {{ role_name }}
+        </div>
+        <h1 class="page-title">{{ title }}</h1>
+        <div class="page-subtitle">Vértika Lead Hunter</div>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% for category, message in messages %}
+            <div class="flash {{ category }}">{{ message }}</div>
+          {% endfor %}
+        {% endwith %}
+        {{ content|safe }}
+      </main>
+    </div>
+    <a class="help-float" href="{{ url_for('help_center') }}">Precisa de ajuda?</a>
+    """
+
+    role_names = {
+        ROLE_MASTER: "MASTER",
+        ROLE_ADMIN: "ADMINISTRADOR",
+        ROLE_COLLABORATOR: "COLABORADOR"
+    }
+
+    return render_template_string(
+        """
+        <!doctype html>
+        <html lang="pt-BR">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>{{ title }} | Vértika Lead Hunter</title>
+          <style>{{ style|safe }}</style>
+        </head>
+        <body>
+          {{ shell|safe }}
+        </body>
+        </html>
+        """,
+        title=safe_title,
+        style=STYLE,
+        shell=render_template_string(
+            shell,
+            top=render_template_string(top),
+            nav=nav,
+            company_name=html.escape(company_name),
+            role_name=role_names.get(user.role, "USUÁRIO"),
+            title=safe_title,
+            content=safe_content
+        )
+    )
+
+
+# ------------------------------------------------------------
+# PÁGINA PÚBLICA DE APRESENTAÇÃO
+# ------------------------------------------------------------
+
+@app.route("/")
+def landing():
+    return render_template_string(
+        """
+        <!doctype html>
+        <html lang="pt-BR">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Vértika Lead Hunter</title>
+          <style>{{ style|safe }}</style>
+        </head>
+        <body>
+          <header class="topbar">
+            <div class="brand">
+              <div class="brand-mark">V</div>
+              <div>VÉRTIKA<small>LEAD HUNTER</small></div>
+            </div>
+            <div class="top-actions">
+              <a href="{{ url_for('login') }}">Acesso ao sistema</a>
+            </div>
+          </header>
+
+          <section class="hero">
+            <h1>Oportunidades organizadas. Negócios mais inteligentes.</h1>
+            <p>
+              Uma plataforma para receber manifestações de interesse,
+              organizar oportunidades comerciais e acompanhar cada etapa
+              do atendimento com transparência e segurança.
+            </p>
+            <a class="btn btn-gold" href="#cadastro">
+              Quero receber atendimento
+            </a>
+          </section>
+
+          <section class="public-section" id="cadastro">
+            <div class="panel">
+              <h2>Solicite uma análise</h2>
+              <p class="muted">
+                Preencha seus dados para que a equipe possa entrar em contato.
+                O envio não garante aprovação de crédito ou redução de parcelas.
+              </p>
+
+              {% with messages = get_flashed_messages(with_categories=true) %}
+                {% for category, message in messages %}
+                  <div class="flash {{ category }}">{{ message }}</div>
+                {% endfor %}
+              {% endwith %}
+
+              <form method="post" action="{{ url_for('public_capture') }}">
+                {{ csrf|safe }}
+
+                <label>Nome completo *</label>
+                <input name="name" maxlength="180" required>
+
+                <div class="grid">
+                  <div>
+                    <label>Telefone com DDD *</label>
+                    <input name="phone" maxlength="30" required
+                           placeholder="(11) 99999-9999">
+                  </div>
+                  <div>
+                    <label>E-mail</label>
+                    <input name="email" type="email" maxlength="180">
+                  </div>
+                </div>
+
+                <div class="grid">
+                  <div>
+                    <label>Modalidade de interesse *</label>
+                    <select name="modality" required>
+                      <option value="">Selecione</option>
+                      {% for item in modalities %}
+                        <option value="{{ item }}">{{ item }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div>
+                    <label>Estado</label>
+                    <input name="state" maxlength="80">
+                  </div>
+                </div>
+
+                <label>Cidade</label>
+                <input name="city" maxlength="120">
+
+                <label class="consent">
+                  <input type="checkbox" name="consent_contact" value="yes" required>
+                  <span>
+                    Autorizo a Vértika e a empresa responsável pelo atendimento
+                    a utilizar meus dados para entrar em contato sobre esta
+                    solicitação. *
+                  </span>
+                </label>
+
+                <label class="consent">
+                  <input type="checkbox" name="consent_share" value="yes">
+                  <span>
+                    Autorizo separadamente o compartilhamento dos meus dados
+                    com empresas parceiras para atendimento desta solicitação.
+                    Sei que esta autorização é opcional.
+                  </span>
+                </label>
+
+                <button class="btn btn-primary" type="submit">
+                  Enviar solicitação
+                </button>
+              </form>
+            </div>
+          </section>
+
+          <footer style="text-align:center;padding:25px;color:#718096;font-size:12px">
+            Vértika Lead Hunter · Tratamento de dados conforme a LGPD
+          </footer>
+        </body>
+        </html>
+        """,
+        style=STYLE,
+        csrf=csrf_field(),
+        modalities=MODALITIES
+    )
+
+
+# ------------------------------------------------------------
+# RECEBIMENTO DE LEADS COM CONSENTIMENTO
+# ------------------------------------------------------------
+
+@app.route("/captura", methods=["POST"])
+def public_capture():
+    name = clean_text(request.form.get("name"), 180)
+    phone = normalize_phone(request.form.get("phone"))
+    email = normalize_email(request.form.get("email"))
+    modality = clean_text(request.form.get("modality"), 100)
+    state = clean_text(request.form.get("state"), 80)
+    city = clean_text(request.form.get("city"), 120)
+
+    consent_contact = request.form.get("consent_contact") == "yes"
+    consent_share = request.form.get("consent_share") == "yes"
+
+    if not name or len(phone) < 10 or not consent_contact:
+        flash(
+            "Confira o nome, telefone e autorização de contato.",
+            "warning"
+        )
+        return redirect(url_for("landing") + "#cadastro")
+
+    if modality not in MODALITIES:
+        flash("Selecione uma modalidade válida.", "warning")
+        return redirect(url_for("landing") + "#cadastro")
+
+    consent_description = (
+        "Autorização para contato sobre a solicitação."
+    )
+
+    if consent_share:
+        consent_description += (
+            " Autorização separada para compartilhamento "
+            "com empresas parceiras para esta finalidade."
+        )
+
+    try:
+        lead = Lead(
+            company_id=None,
+            assigned_user_id=None,
+            name=name,
+            phone=phone,
+            email=email or None,
+            modality=modality,
+            state=state or None,
+            city=city or None,
+            status="Novo",
+            source="Formulário público",
+            consent_contact=True,
+            consent_share=consent_share,
+            consent_text=consent_description,
+            consent_at=utc_now(),
+            created_at=utc_now(),
+            updated_at=utc_now()
+        )
+
+        db.session.add(lead)
+        db.session.flush()
+
+        audit(
+            "LEAD_CAPTURADO",
+            "Cadastro público recebido. Compartilhamento autorizado: "
+            + ("sim" if consent_share else "não"),
+            company_id=None,
+            user_id=None
+        )
+
+        db.session.commit()
+
+        flash(
+            "Solicitação recebida. A equipe poderá entrar em contato "
+            "conforme a autorização fornecida.",
+            "success"
+        )
+
+    except SQLAlchemyError:
+        db.session.rollback()
+        logger.exception("Erro ao receber cadastro público.")
+        flash("Não foi possível concluir o envio. Tente novamente.", "error")
+
+    return redirect(url_for("landing") + "#cadastro")
+
+
+# ------------------------------------------------------------
+# TELA DE LOGIN
+# ------------------------------------------------------------
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if current_user():
+        return redirect(url_for("dashboard"))
+
+    if request.method == "POST":
+        email = normalize_email(request.form.get("email"))
+        password = request.form.get("password", "")
+        selected_role = clean_text(request.form.get("role"), 40)
+
+        user = User.query.filter_by(email=email).first()
+
+        if (
+            not user
+            or not user.active
+            or not user.verify_password(password)
+        ):
+            flash("E-mail ou senha inválidos, ou acesso bloqueado.", "error")
+        elif selected_role and selected_role != user.role:
+            flash("O perfil selecionado não corresponde a este acesso.", "error")
+        else:
+            session.clear()
+            session["uid"] = user.id
+            session.permanent = True
+
+            user.last_login = utc_now()
+            user.last_seen = utc_now()
+
+            audit(
+                "LOGIN",
+                "Acesso realizado.",
+                company_id=user.company_id,
+                user_id=user.id
+            )
+
+            db.session.commit()
+
+            if user.must_change_password:
+                return redirect(url_for("change_password"))
+
+            return redirect(url_for("dashboard"))
+
+    return render_template_string(
+        """
+        <!doctype html>
+        <html lang="pt-BR">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Entrar | Vértika Lead Hunter</title>
+          <style>{{ style|safe }}</style>
+        </head>
+        <body class="auth-bg">
+          <div class="auth-card">
+            <div class="auth-brand">
+              <div class="brand-mark">V</div>
+              <h1>VÉRTIKA LEAD HUNTER</h1>
+              <p>INTELIGÊNCIA · TECNOLOGIA · OPORTUNIDADES</p>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+              {% for category, message in messages %}
+                <div class="flash {{ category }}">{{ message }}</div>
+              {% endfor %}
+            {% endwith %}
+
+            <form method="post">
+              {{ csrf|safe }}
+
+              <label>Tipo de acesso</label>
+              <select name="role" required>
+                <option value="">Selecione seu perfil</option>
+                <option value="MASTER">MASTER</option>
+                <option value="COMPANY_ADMIN">Administrador da empresa</option>
+                <option value="COLLABORATOR">Colaborador</option>
+              </select>
+
+              <label>E-mail</label>
+              <input type="email" name="email" autocomplete="username"
+                     maxlength="180" required>
+
+              <label>Senha</label>
+              <div class="password-wrap">
+                <input id="login-password" type="password" name="password"
+                       autocomplete="current-password" required>
+                <button class="password-toggle" type="button"
+                        onclick="togglePassword('login-password',this)">
+                  Mostrar
+                </button>
+              </div>
+
+              <button class="btn btn-primary"
+                      style="width:100%;margin-top:22px" type="submit">
+                Entrar no sistema
+              </button>
+            </form>
+
+            <div class="auth-links">
+              <a href="{{ url_for('forgot_password') }}">Esqueci minha senha</a>
+              <a href="{{ url_for('landing') }}">Voltar ao início</a>
+            </div>
+          </div>
+
+          <script>
+          function togglePassword(id, button) {
+              const field = document.getElementById(id);
+              if (!field) return;
+              if (field.type === "password") {
+                  field.type = "text";
+                  button.textContent = "Ocultar";
+              } else {
+                  field.type = "password";
+                  button.textContent = "Mostrar";
+              }
+          }
+          </script>
+        </body>
+        </html>
+        """,
+        style=STYLE,
+        csrf=csrf_field()
+    )
+
+
+# ------------------------------------------------------------
+# SAIR
+# ------------------------------------------------------------
+
+@app.route("/logout")
+@login_required
+def logout():
+    user = current_user()
+
+    if user:
+        audit(
+            "LOGOUT",
+            "Usuário encerrou a sessão.",
+            company_id=user.company_id,
+            user_id=user.id
+        )
+        db.session.commit()
+
+    session.clear()
+    flash("Você saiu do sistema.", "success")
+    return redirect(url_for("login"))
+
+
+# ------------------------------------------------------------
+# RECUPERAÇÃO DE SENHA
+# O link é enviado por e-mail somente com SMTP configurado.
+# ------------------------------------------------------------
+
+@app.route("/esqueci-senha", methods=["GET", "POST"])
+def forgot_password():
+    if request.method == "POST":
+        email = normalize_email(request.form.get("email"))
+        user = User.query.filter_by(email=email, active=True).first()
+
+        # Resposta genérica para não revelar se o e-mail existe.
+        if user:
+            raw_token = secrets.token_urlsafe(40)
+
+            reset = PasswordReset(
+                user_id=user.id,
+                token_hash=generate_password_hash(raw_token),
+                expires_at=utc_now() + timedelta(minutes=30),
+                created_at=utc_now()
+            )
+
+            db.session.add(reset)
+            db.session.commit()
+
+            reset_url = url_for(
+                "reset_password",
+                token=raw_token,
+                _external=True
+            )
+
+            sent = send_email(
+                user.email,
+                "Recuperação de senha — Vértika Lead Hunter",
+                (
+                    "Recebemos uma solicitação de recuperação de senha.\n\n"
+                    "Use o link abaixo em até 30 minutos:\n"
+                    + reset_url
+                    + "\n\nSe você não solicitou esta alteração, ignore este e-mail."
+                )
+            )
+
+            if not sent:
+                logger.warning(
+                    "Recuperação solicitada, mas SMTP não enviou o e-mail."
+                )
+
+        flash(
+            "Se o endereço estiver cadastrado, você receberá instruções "
+            "de recuperação. Verifique também o spam.",
+            "success"
+        )
+        return redirect(url_for("forgot_password"))
+
+    return render_template_string(
+        """
+        <!doctype html>
+        <html lang="pt-BR">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Recuperar senha</title>
+          <style>{{ style|safe }}</style>
+        </head>
+        <body class="auth-bg">
+          <div class="auth-card">
+            <div class="auth-brand">
+              <div class="brand-mark">V</div>
+              <h1>Recuperar acesso</h1>
+              <p>VÉRTIKA LEAD HUNTER</p>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+              {% for category, message in messages %}
+                <div class="flash {{ category }}">{{ message }}</div>
+              {% endfor %}
+            {% endwith %}
+
+            <form method="post">
+              {{ csrf|safe }}
+              <label>Seu e-mail cadastrado</label>
+              <input type="email" name="email" required maxlength="180">
+              <button class="btn btn-primary"
+                      style="width:100%;margin-top:20px" type="submit">
+                Solicitar recuperação
+              </button>
+            </form>
+
+            <div class="auth-links">
+              <a href="{{ url_for('login') }}">Voltar ao login</a>
+            </div>
+          </div>
+        </body>
+        </html>
+        """,
+        style=STYLE,
+        csrf=csrf_field()
+    )
+
+
+# ------------------------------------------------------------
+# DEFINIR NOVA SENHA PELO LINK DE RECUPERAÇÃO
+# ------------------------------------------------------------
+
+@app.route("/redefinir-senha/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    resets = PasswordReset.query.filter(
+        PasswordReset.used_at.is_(None),
+        PasswordReset.expires_at > utc_now()
+    ).order_by(PasswordReset.created_at.desc()).limit(30).all()
+
+    valid_reset = None
+
+    for item in resets:
+        if check_password_hash(item.token_hash, token):
+            valid_reset = item
+            break
+
+    if not valid_reset:
+        flash("Link inválido ou expirado. Solicite uma nova recuperação.", "error")
+        return redirect(url_for("forgot_password"))
+
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        confirmation = request.form.get("confirmation", "")
+
+        if len(password) < 10:
+            flash("A senha precisa ter pelo menos 10 caracteres.", "warning")
+        elif password != confirmation:
+            flash("As senhas não conferem.", "warning")
+        else:
+            user = db.session.get(User, valid_reset.user_id)
+
+            if not user or not user.active:
+                abort(403)
+
+            user.set_password(password)
+            user.must_change_password = False
+            valid_reset.used_at = utc_now()
+
+            audit(
+                "SENHA_RECUPERADA",
+                "Senha redefinida pelo link de recuperação.",
+                company_id=user.company_id,
+                user_id=user.id
+            )
+
+            db.session.commit()
+
+            flash("Senha alterada. Faça login com a nova senha.", "success")
+            return redirect(url_for("login"))
+
+    return render_template_string(
+        """
+        <!doctype html>
+        <html lang="pt-BR">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Nova senha</title>
+          <style>{{ style|safe }}</style>
+        </head>
+        <body class="auth-bg">
+          <div class="auth-card">
+            <div class="auth-brand">
+              <div class="brand-mark">V</div>
+              <h1>Nova senha</h1>
+              <p>VÉRTIKA LEAD HUNTER</p>
+            </div>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+              {% for category, message in messages %}
+                <div class="flash {{ category }}">{{ message }}</div>
+              {% endfor %}
+            {% endwith %}
+
+            <form method="post">
+              {{ csrf|safe }}
+
+              <label>Nova senha</label>
+              <div class="password-wrap">
+                <input id="new-password" type="password" name="password"
+                       minlength="10" required>
+                <button class="password-toggle" type="button"
+                        onclick="togglePassword('new-password',this)">
+                  Mostrar
+                </button>
+              </div>
+
+              <label>Confirme a nova senha</label>
+              <input type="password" name="confirmation"
+                     minlength="10" required>
+
+              <button class="btn btn-primary"
+                      style="width:100%;margin-top:20px" type="submit">
+                Salvar nova senha
+              </button>
+            </form>
+          </div>
+
+          <script>
+          function togglePassword(id, button) {
+              const field = document.getElementById(id);
+              if (!field) return;
+              if (field.type === "password") {
+                  field.type = "text";
+                  button.textContent = "Ocultar";
+              } else {
+                  field.type = "password";
+                  button.textContent = "Mostrar";
+              }
+          }
+          </script>
+        </body>
+        </html>
+        """,
+        style=STYLE,
+        csrf=csrf_field()
+    )
+
+
+# ============================================================
+# FIM DA PARTE 2/4
+# NÃO EXECUTE AINDA.
+# CONTINUE COM A PARTE 3.
+# ============================================================
+# ============================================================
+# VÉRTIKA LEAD HUNTER
+# PARTE 3/4 — LEADS, PESQUISAS, EMPRESAS E GESTÃO
+# Cole abaixo da Parte 2
+# ============================================================
+
+from sqlalchemy import func
+from datetime import date
+
+
+# ------------------------------------------------------------
+# FUNÇÕES AUXILIARES DE ACESSO
+# ------------------------------------------------------------
+
+def get_lead_or_404(lead_id):
+    lead = db.session.get(Lead, lead_id)
+
+    if not lead:
+        abort(404)
+
+    user = current_user()
+
+    if user.role != ROLE_MASTER:
+        if lead.company_id != user.company_id:
+            abort(403)
+
+        if (
+            user.role == ROLE_COLLABORATOR
+            and lead.assigned_user_id != user.id
+        ):
+            abort(403)
+
+    return lead
+
+
+def get_company_or_404(company_id):
+    company = db.session.get(Company, company_id)
+
+    if not company:
+        abort(404)
+
+    user = current_user()
+
+    if user.role != ROLE_MASTER and company.id != user.company_id:
+        abort(403)
+
+    return company
+
+
+def can_manage_team(user=None):
+    user = user or current_user()
+    return bool(user and user.role in (ROLE_MASTER, ROLE_ADMIN))
+
+
+def safe_int(value, default=None):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_date(value):
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return None
+
+
+def lead_status_badge(status):
+    colors = {
+        "Novo": "#e8f1fb",
+        "Em contato": "#fff3d8",
+        "Qualificado": "#e5f4ec",
+        "Proposta": "#eee9fb",
+        "Convertido": "#dff5e9",
+        "Perdido": "#fce8e8"
+    }
+
+    color = colors.get(status, "#edf1f5")
+
+    return (
+        '<span style="display:inline-block;padding:5px 9px;'
+        'border-radius:20px;background:'
+        + color
+        + ';font-size:11px;font-weight:800">'
+        + html.escape(status or "Novo")
+        + '</span>'
+    )
+
+
+# ------------------------------------------------------------
+# PAINEL PRINCIPAL
+# ------------------------------------------------------------
+
+@app.route("/painel")
+@login_required
+def dashboard():
+    user = current_user()
+
+    if user.role == ROLE_MASTER:
+        total = Lead.query.count()
+        novos = Lead.query.filter_by(status="Novo").count()
+        convertidos = Lead.query.filter_by(status="Convertido").count()
+        empresas = Company.query.count()
+        usuarios = User.query.count()
+
+    elif user.role == ROLE_ADMIN:
+        base = Lead.query.filter_by(company_id=user.company_id)
+        total = base.count()
+        novos = base.filter_by(status="Novo").count()
+        convertidos = base.filter_by(status="Convertido").count()
+        empresas = 1
+        usuarios = User.query.filter_by(
+            company_id=user.company_id
+        ).count()
+
+    else:
+        base = Lead.query.filter_by(
+            company_id=user.company_id,
+            assigned_user_id=user.id
+        )
+        total = base.count()
+        novos = base.filter_by(status="Novo").count()
+        convertidos = base.filter_by(status="Convertido").count()
+        empresas = 0
+        usuarios = 1
+
+    em_contato = lead_scope(
+        Lead.query.filter_by(status="Em contato")
+    ).count()
+
+    qualificados = lead_scope(
+        Lead.query.filter_by(status="Qualificado")
+    ).count()
+
+    propostas = lead_scope(
+        Lead.query.filter_by(status="Proposta")
+    ).count()
+
+    perdidos = lead_scope(
+        Lead.query.filter_by(status="Perdido")
+    ).count()
+
+    recent_query = lead_scope(
+        Lead.query.order_by(Lead.created_at.desc())
+    )
+    recent = recent_query.limit(8).all()
+
+    rows = ""
+
+    for lead in recent:
+        rows += """
+        <tr>
+          <td>{name}</td>
+          <td>{modality}</td>
+          <td>{status}</td>
+          <td>{created}</td>
+          <td><a href="{url}">Abrir</a></td>
+        </tr>
+        """.format(
+            name=html.escape(lead.name),
+            modality=html.escape(lead.modality or "-"),
+            status=lead_status_badge(lead.status),
+            created=lead.created_at.strftime("%d/%m/%Y")
+                if lead.created_at else "-",
+            url=url_for("lead_detail", lead_id=lead.id)
+        )
+
+    content = """
+    <div class="grid">
+      <div class="panel">
+        <div class="muted">Total de oportunidades</div>
+        <div style="font-size:32px;font-weight:900">{total}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Novos leads</div>
+        <div style="font-size:32px;font-weight:900">{novos}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Em contato</div>
+        <div style="font-size:32px;font-weight:900">{contato}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Qualificados</div>
+        <div style="font-size:32px;font-weight:900">{qualificados}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Propostas</div>
+        <div style="font-size:32px;font-weight:900">{propostas}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Convertidos</div>
+        <div style="font-size:32px;font-weight:900">{convertidos}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Perdidos</div>
+        <div style="font-size:32px;font-weight:900">{perdidos}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Empresas / usuários visíveis</div>
+        <div style="font-size:32px;font-weight:900">{empresas} / {usuarios}</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Funil comercial</h3>
+      <div style="display:grid;gap:9px">
+        {bars}
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Oportunidades recentes</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Nome</th><th>Modalidade</th><th>Status</th>
+              <th>Entrada</th><th>Ação</th>
+            </tr>
+          </thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    </div>
+    """.format(
+        total=total,
+        novos=novos,
+        contato=em_contato,
+        qualificados=qualificados,
+        propostas=propostas,
+        convertidos=convertidos,
+        perdidos=perdidos,
+        empresas=empresas,
+        usuarios=usuarios,
+        rows=rows,
+        bars="".join([
+            '<div><b>{}</b><div style="background:#e7edf4;'
+            'height:13px;border-radius:20px;overflow:hidden">'
+            '<div style="width:{}%;height:13px;background:#1677d2"></div>'
+            '</div><small>{}</small></div>'.format(
+                html.escape(label),
+                min(100, round((value / max(total, 1)) * 100)),
+                value
+            )
+            for label, value in [
+                ("Novo", novos),
+                ("Em contato", em_contato),
+                ("Qualificado", qualificados),
+                ("Proposta", propostas),
+                ("Convertido", convertidos),
+                ("Perdido", perdidos)
+            ]
+        ])
+    )
+
+    return page("Painel executivo", content, user)
+
+
+# ------------------------------------------------------------
+# LISTA DE LEADS E PESQUISA INTERNA
+# ------------------------------------------------------------
+
+@app.route("/leads")
+@login_required
+def leads():
+    user = current_user()
+
+    query = lead_scope(Lead.query)
+
+    term = clean_text(request.args.get("q"), 150)
+    status = clean_text(request.args.get("status"), 40)
+    modality = clean_text(request.args.get("modality"), 100)
+
+    if term:
+        like = "%" + term + "%"
+        query = query.filter(or_(
+            Lead.name.ilike(like),
+            Lead.email.ilike(like),
+            Lead.phone.ilike(like),
+            Lead.city.ilike(like),
+            Lead.state.ilike(like)
+        ))
+
+    if status in LEAD_STATUSES:
+        query = query.filter(Lead.status == status)
+
+    if modality in MODALITIES:
+        query = query.filter(Lead.modality == modality)
+
+    records = query.order_by(Lead.created_at.desc()).limit(300).all()
+
+    rows = ""
+
+    for lead in records:
+        rows += """
+        <tr>
+          <td>{name}</td>
+          <td>{phone}</td>
+          <td>{modality}</td>
+          <td>{state}</td>
+          <td>{status}</td>
+          <td><a href="{url}">Detalhes</a></td>
+        </tr>
+        """.format(
+            name=html.escape(lead.name),
+            phone=html.escape(lead.phone or "-"),
+            modality=html.escape(lead.modality or "-"),
+            state=html.escape(lead.state or "-"),
+            status=lead_status_badge(lead.status),
+            url=url_for("lead_detail", lead_id=lead.id)
+        )
+
+    content = """
+    <div class="panel">
+      <form method="get">
+        <label>Pesquisar nesta área</label>
+        <input name="q" value="{term}"
+               placeholder="Nome, telefone, e-mail, cidade ou estado">
+
+        <div class="grid">
+          <div>
+            <label>Status</label>
+            <select name="status">
+              <option value="">Todos</option>
+              {status_options}
+            </select>
+          </div>
+          <div>
+            <label>Modalidade</label>
+            <select name="modality">
+              <option value="">Todas</option>
+              {modality_options}
+            </select>
+          </div>
+        </div>
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Pesquisar
+        </button>
+        <a class="btn btn-light" href="{export_url}">Exportar CSV</a>
+        <a class="btn btn-light" href="{import_url}">Importar CSV</a>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h3>Oportunidades encontradas: {count}</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Nome</th><th>Telefone</th><th>Modalidade</th>
+              <th>Região</th><th>Status</th><th></th>
+            </tr>
+          </thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    </div>
+    """.format(
+        term=html.escape(term),
+        status_options="".join(
+            '<option value="{0}" {1}>{0}</option>'.format(
+                html.escape(s),
+                "selected" if status == s else ""
+            )
+            for s in LEAD_STATUSES
+        ),
+        modality_options="".join(
+            '<option value="{0}" {1}>{0}</option>'.format(
+                html.escape(m),
+                "selected" if modality == m else ""
+            )
+            for m in MODALITIES
+        ),
+        export_url=url_for("export_leads"),
+        import_url=url_for("import_leads"),
+        count=len(records),
+        rows=rows
+    )
+
+    return page("Gestão de leads", content, user)
+
+
+# ------------------------------------------------------------
+# DETALHES E ATUALIZAÇÃO DE LEAD
+# ------------------------------------------------------------
+
+@app.route("/lead/<int:lead_id>", methods=["GET", "POST"])
+@login_required
+def lead_detail(lead_id):
+    lead = get_lead_or_404(lead_id)
+    user = current_user()
+
+    if request.method == "POST":
+        new_status = clean_text(request.form.get("status"), 40)
+        notes = clean_text(request.form.get("notes"), 5000)
+
+        if new_status not in LEAD_STATUSES:
+            flash("Status inválido.", "warning")
+            return redirect(url_for("lead_detail", lead_id=lead.id))
+
+        old_status = lead.status
+        lead.status = new_status
+        lead.notes = notes
+        lead.updated_at = utc_now()
+
+        log = ContactLog(
+            lead_id=lead.id,
+            user_id=user.id,
+            channel=clean_text(request.form.get("channel"), 40) or "Manual",
+            result=clean_text(request.form.get("result"), 120),
+            notes=clean_text(request.form.get("contact_notes"), 3000),
+            next_followup=datetime.strptime(
+                request.form["next_followup"], "%Y-%m-%dT%H:%M"
+            ) if request.form.get("next_followup") else None
+        )
+
+        db.session.add(log)
+
+        audit(
+            "LEAD_ATUALIZADO",
+            "Status: {} -> {}".format(old_status, new_status),
+            company_id=lead.company_id,
+            user_id=user.id
+        )
+
+        db.session.commit()
+        flash("Oportunidade atualizada.", "success")
+
+        return redirect(url_for("lead_detail", lead_id=lead.id))
+
+    logs = ContactLog.query.filter_by(
+        lead_id=lead.id
+    ).order_by(ContactLog.created_at.desc()).limit(50).all()
+
+    log_rows = ""
+
+    for item in logs:
+        log_rows += """
+        <tr>
+          <td>{date}</td>
+          <td>{channel}</td>
+          <td>{result}</td>
+          <td>{notes}</td>
+        </tr>
+        """.format(
+            date=item.created_at.strftime("%d/%m/%Y %H:%M"),
+            channel=html.escape(item.channel or "-"),
+            result=html.escape(item.result or "-"),
+            notes=html.escape(item.notes or "-")
+        )
+
+    content = """
+    <div class="panel">
+      <h3>{name}</h3>
+      <p><b>Telefone:</b> {phone}</p>
+      <p><b>E-mail:</b> {email}</p>
+      <p><b>Modalidade:</b> {modality}</p>
+      <p><b>Localização:</b> {city} / {state}</p>
+      <p><b>Origem:</b> {source}</p>
+      <p><b>Consentimento para contato:</b> {contact}</p>
+      <p><b>Consentimento para compartilhamento:</b> {share}</p>
+      <p><b>Cadastro:</b> {created}</p>
+    </div>
+
+    <div class="panel">
+      <h3>Atualizar atendimento</h3>
+      <form method="post">
+        {csrf}
+
+        <label>Status</label>
+        <select name="status">
+          {status_options}
+        </select>
+
+        <label>Observações internas</label>
+        <textarea name="notes">{notes}</textarea>
+
+        <label>Canal de contato</label>
+        <select name="channel">
+          <option>Manual</option>
+          <option>WhatsApp</option>
+          <option>Telefone</option>
+          <option>E-mail</option>
+          <option>Presencial</option>
+        </select>
+
+        <label>Resultado do contato</label>
+        <input name="result" maxlength="120">
+
+        <label>Observação deste contato</label>
+        <textarea name="contact_notes"></textarea>
+
+        <label>Próximo acompanhamento</label>
+        <input type="datetime-local" name="next_followup">
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Salvar atualização
+        </button>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h3>Histórico de contatos</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Data</th><th>Canal</th><th>Resultado</th><th>Observações</th></tr>
+          </thead>
+          <tbody>{logs}</tbody>
+        </table>
+      </div>
+    </div>
+    """.format(
+        name=html.escape(lead.name),
+        phone=html.escape(lead.phone or "-"),
+        email=html.escape(lead.email or "-"),
+        modality=html.escape(lead.modality or "-"),
+        city=html.escape(lead.city or "-"),
+        state=html.escape(lead.state or "-"),
+        source=html.escape(lead.source or "-"),
+        contact="Sim" if lead.consent_contact else "Não",
+        share="Sim" if lead.consent_share else "Não",
+        created=lead.created_at.strftime("%d/%m/%Y %H:%M"),
+        csrf=csrf_field(),
+        notes=html.escape(lead.notes or ""),
+        logs=log_rows,
+        status_options="".join(
+            '<option value="{0}" {1}>{0}</option>'.format(
+                html.escape(s),
+                "selected" if lead.status == s else ""
+            )
+            for s in LEAD_STATUSES
+        )
+    )
+
+    return page("Detalhes da oportunidade", content, user)
+
+
+# ------------------------------------------------------------
+# CRIAR LEAD MANUALMENTE
+# ------------------------------------------------------------
+
+@app.route("/leads/novo", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def create_lead():
+    user = current_user()
+
+    if request.method == "POST":
+        name = clean_text(request.form.get("name"), 180)
+        phone = normalize_phone(request.form.get("phone"))
+        modality = clean_text(request.form.get("modality"), 100)
+
+        if not name or len(phone) < 10 or modality not in MODALITIES:
+            flash("Preencha os campos obrigatórios corretamente.", "warning")
+            return redirect(url_for("create_lead"))
+
+        lead = Lead(
+            company_id=None if user.role == ROLE_MASTER else user.company_id,
+            name=name,
+            phone=phone,
+            email=normalize_email(request.form.get("email")) or None,
+            modality=modality,
+            city=clean_text(request.form.get("city"), 120),
+            state=clean_text(request.form.get("state"), 80),
+            source="Cadastro manual",
+            status="Novo",
+            # Cadastro manual não presume autorização de contato.
+            consent_contact=False,
+            consent_share=False,
+            consent_text="Cadastro manual. Consentimentos não informados.",
+            created_at=utc_now(),
+            updated_at=utc_now()
+        )
+
+        db.session.add(lead)
+        audit(
+            "LEAD_MANUAL",
+            "Cadastro manual realizado sem presumir consentimento.",
+            company_id=lead.company_id,
+            user_id=user.id
+        )
+        db.session.commit()
+
+        flash("Lead cadastrado. Verifique a base legal antes de contatar.", "success")
+        return redirect(url_for("leads"))
+
+    content = """
+    <div class="panel">
+      <form method="post">
+        {csrf}
+        <label>Nome *</label>
+        <input name="name" required maxlength="180">
+
+        <label>Telefone *</label>
+        <input name="phone" required maxlength="30">
+
+        <label>E-mail</label>
+        <input name="email" type="email">
+
+        <label>Modalidade *</label>
+        <select name="modality" required>
+          <option value="">Selecione</option>
+          {modalities}
+        </select>
+
+        <label>Cidade</label>
+        <input name="city">
+
+        <label>Estado</label>
+        <input name="state">
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Cadastrar lead
+        </button>
+      </form>
+    </div>
+    """.format(
+        csrf=csrf_field(),
+        modalities="".join(
+            '<option value="{0}">{0}</option>'.format(html.escape(m))
+            for m in MODALITIES
+        )
+    )
+
+    return page("Novo lead", content, user)
+
+
+# ------------------------------------------------------------
+# PESQUISA GLOBAL COM ESCOPO DE PERMISSÃO
+# ------------------------------------------------------------
+
+@app.route("/pesquisa")
+@login_required
+def global_search():
+    user = current_user()
+    term = clean_text(request.args.get("q"), 150)
+
+    content = """
+    <div class="panel">
+      <form method="get">
+        <label>Pesquisar em todo o sistema</label>
+        <input name="q" value="{term}"
+               placeholder="Digite nome, telefone, e-mail ou empresa">
+        <button class="btn btn-primary" style="margin-top:12px">
+          Pesquisar
+        </button>
+      </form>
+    </div>
+    """.format(term=html.escape(term))
+
+    if term:
+        like = "%" + term + "%"
+
+        lead_query = lead_scope(Lead.query.filter(or_(
+            Lead.name.ilike(like),
+            Lead.email.ilike(like),
+            Lead.phone.ilike(like),
+            Lead.city.ilike(like),
+            Lead.state.ilike(like)
+        )))
+
+        lead_results = lead_query.limit(50).all()
+
+        content += "<div class='panel'><h3>Oportunidades</h3>"
+
+        if lead_results:
+            content += "<ul>"
+            for lead in lead_results:
+                content += (
+                    "<li><a href='"
+                    + url_for("lead_detail", lead_id=lead.id)
+                    + "'>"
+                    + html.escape(lead.name)
+                    + " — "
+                    + html.escape(lead.phone or "")
+                    + "</a></li>"
+                )
+            content += "</ul>"
+        else:
+            content += "<p>Nenhuma oportunidade encontrada.</p>"
+
+        content += "</div>"
+
+        if user.role in (ROLE_MASTER, ROLE_ADMIN):
+            if user.role == ROLE_MASTER:
+                company_query = Company.query
+            else:
+                company_query = Company.query.filter_by(id=user.company_id)
+
+            companies = company_query.filter(
+                Company.name.ilike(like)
+            ).limit(30).all()
+
+            content += "<div class='panel'><h3>Empresas</h3><ul>"
+
+            for company in companies:
+                content += (
+                    "<li><a href='"
+                    + url_for("company_detail", company_id=company.id)
+                    + "'>"
+                    + html.escape(company.name)
+                    + "</a></li>"
+                )
+
+            content += "</ul></div>"
+
+            if user.role == ROLE_MASTER:
+                users = User.query.filter(or_(
+                    User.name.ilike(like),
+                    User.email.ilike(like)
+                )).limit(30).all()
+            else:
+                users = User.query.filter_by(
+                    company_id=user.company_id
+                ).filter(or_(
+                    User.name.ilike(like),
+                    User.email.ilike(like)
+                )).limit(30).all()
+
+            content += "<div class='panel'><h3>Usuários</h3><ul>"
+
+            for item in users:
+                content += (
+                    "<li>"
+                    + html.escape(item.name)
+                    + " — "
+                    + html.escape(item.email)
+                    + "</li>"
+                )
+
+            content += "</ul></div>"
+
+    return page("Pesquisa global", content, user)
+
+
+# ------------------------------------------------------------
+# IMPORTAÇÃO DE LEADS POR CSV
+# Arquivo esperado: nome,telefone,email,modalidade,cidade,estado
+# Importação não cria consentimento automaticamente.
+# ------------------------------------------------------------
+
+@app.route("/leads/importar", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def import_leads():
+    user = current_user()
+
+    if request.method == "POST":
+        uploaded = request.files.get("file")
+
+        if not uploaded or not uploaded.filename.lower().endswith(".csv"):
+            flash("Envie um arquivo CSV.", "warning")
+            return redirect(url_for("import_leads"))
+
+        try:
+            raw = uploaded.read().decode("utf-8-sig")
+            reader = csv.DictReader(io.StringIO(raw))
+
+            created = 0
+            duplicates = 0
+            invalid = 0
+
+            for row in reader:
+                name = clean_text(row.get("nome") or row.get("name"), 180)
+                phone = normalize_phone(
+                    row.get("telefone") or row.get("phone")
+                )
+
+                if not name or len(phone) < 10:
+                    invalid += 1
+                    continue
+
+                existing = Lead.query.filter_by(phone=phone).first()
+
+                if existing:
+                    duplicates += 1
+                    continue
+
+                modality = clean_text(
+                    row.get("modalidade") or row.get("modality"),
+                    100
+                )
+
+                if modality not in MODALITIES:
+                    modality = "Outros"
+
+                lead = Lead(
+                    company_id=(
+                        None if user.role == ROLE_MASTER
+                        else user.company_id
+                    ),
+                    name=name,
+                    phone=phone,
+                    email=normalize_email(
+                        row.get("email")
+                    ) or None,
+                    modality=modality,
+                    city=clean_text(row.get("cidade") or row.get("city"), 120),
+                    state=clean_text(row.get("estado") or row.get("state"), 80),
+                    status="Novo",
+                    source="Importação CSV",
+                    consent_contact=False,
+                    consent_share=False,
+                    consent_text="Importado. Consentimento não comprovado.",
+                    created_at=utc_now(),
+                    updated_at=utc_now()
+                )
+
+                db.session.add(lead)
+                created += 1
+
+            audit(
+                "IMPORTACAO_CSV",
+                "Criados: {}; duplicados: {}; inválidos: {}".format(
+                    created, duplicates, invalid
+                ),
+                company_id=None if user.role == ROLE_MASTER else user.company_id,
+                user_id=user.id
+            )
+
+            db.session.commit()
+
+            flash(
+                "Importação concluída: {} criados, {} duplicados e {} inválidos. "
+                "Nenhum consentimento foi presumido.".format(
+                    created, duplicates, invalid
+                ),
+                "success"
+            )
+
+        except Exception:
+            db.session.rollback()
+            logger.exception("Erro na importação CSV.")
+            flash("Não foi possível processar o arquivo.", "error")
+
+        return redirect(url_for("leads"))
+
+    content = """
+    <div class="panel">
+      <h3>Importar oportunidades</h3>
+      <p>CSV com cabeçalhos: nome, telefone, email, modalidade, cidade, estado.</p>
+      <p class="muted">
+        A importação não concede autorização automática para contato
+        ou compartilhamento. Verifique a base legal antes de utilizar os dados.
+      </p>
+      <form method="post" enctype="multipart/form-data">
+        {csrf}
+        <label>Arquivo CSV</label>
+        <input type="file" name="file" accept=".csv" required>
+        <button class="btn btn-primary" style="margin-top:15px">
+          Importar arquivo
+        </button>
+      </form>
+    </div>
+    """.format(csrf=csrf_field())
+
+    return page("Importar leads", content, user)
+
+
+# ------------------------------------------------------------
+# EXPORTAÇÃO CSV COM PROTEÇÃO CONTRA FÓRMULAS
+# ------------------------------------------------------------
+
+def csv_safe(value):
+    value = str(value or "")
+
+    if value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+
+    return value
+
+
+@app.route("/leads/exportar")
+@login_required
+def export_leads():
+    records = lead_scope(
+        Lead.query.order_by(Lead.created_at.desc())
+    ).limit(10000).all()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    writer.writerow([
+        "Nome", "Telefone", "E-mail", "Modalidade",
+        "Cidade", "Estado", "Status", "Origem",
+        "Consentimento contato", "Consentimento compartilhamento",
+        "Data cadastro"
+    ])
+
+    for lead in records:
+        writer.writerow([
+            csv_safe(lead.name),
+            csv_safe(lead.phone),
+            csv_safe(lead.email),
+            csv_safe(lead.modality),
+            csv_safe(lead.city),
+            csv_safe(lead.state),
+            csv_safe(lead.status),
+            csv_safe(lead.source),
+            "Sim" if lead.consent_contact else "Não",
+            "Sim" if lead.consent_share else "Não",
+            lead.created_at.isoformat() if lead.created_at else ""
+        ])
+
+    response = Response(
+        "\ufeff" + output.getvalue(),
+        mimetype="text/csv"
+    )
+    response.headers["Content-Disposition"] = (
+        "attachment; filename=vertika_leads.csv"
+    )
+
+    return response
+
+
+# ------------------------------------------------------------
+# EMPRESAS — MASTER
+# ------------------------------------------------------------
+
+@app.route("/empresas")
+@login_required
+@roles_required(ROLE_MASTER)
+def companies():
+    records = Company.query.order_by(Company.created_at.desc()).all()
+
+    rows = ""
+
+    for company in records:
+        rows += """
+        <tr>
+          <td>{name}</td>
+          <td>{plan}</td>
+          <td>{fee}</td>
+          <td>{active}</td>
+          <td><a href="{url}">Gerenciar</a></td>
+        </tr>
+        """.format(
+            name=html.escape(company.name),
+            plan=html.escape(company.plan_name or "-"),
+            fee=format_money(company.monthly_fee),
+            active="Ativa" if company.active else "Bloqueada",
+            url=url_for("company_detail", company_id=company.id)
+        )
+
+    content = """
+    <div class="panel">
+      <a class="btn btn-primary" href="{new_url}">Nova empresa</a>
+    </div>
+    <div class="panel table-wrap">
+      <table>
+        <thead>
+          <tr><th>Empresa</th><th>Plano</th><th>Mensalidade</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody>{rows}</tbody>
+      </table>
+    </div>
+    """.format(
+        new_url=url_for("create_company"),
+        rows=rows
+    )
+
+    return page("Empresas cadastradas", content)
+
+
+@app.route("/empresas/nova", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def create_company():
+    if request.method == "POST":
+        name = clean_text(request.form.get("name"), 180)
+
+        if not name:
+            flash("Informe o nome da empresa.", "warning")
+            return redirect(url_for("create_company"))
+
+        company = Company(
+            name=name,
+            document=clean_text(request.form.get("document"), 30) or None,
+            email=normalize_email(request.form.get("email")) or None,
+            phone=clean_text(request.form.get("phone"), 40),
+            contact_name=clean_text(request.form.get("contact_name"), 180),
+            plan_name=clean_text(request.form.get("plan_name"), 100) or "Inicial",
+            monthly_fee=money_value(request.form.get("monthly_fee")),
+            lead_limit=safe_int(request.form.get("lead_limit"), 100),
+            active=True,
+            contract_status="Pendente",
+            created_at=utc_now()
+        )
+
+        db.session.add(company)
+        audit("EMPRESA_CRIADA", name, user_id=current_user().id)
+        db.session.commit()
+
+        flash("Empresa cadastrada.", "success")
+        return redirect(url_for("companies"))
+
+    content = """
+    <div class="panel">
+      <form method="post">
+        {csrf}
+        <label>Nome da empresa *</label>
+        <input name="name" required>
+
+        <label>CNPJ ou documento</label>
+        <input name="document">
+
+        <label>E-mail</label>
+        <input name="email" type="email">
+
+        <label>Telefone</label>
+        <input name="phone">
+
+        <label>Responsável</label>
+        <input name="contact_name">
+
+        <label>Plano</label>
+        <input name="plan_name" value="Inicial">
+
+        <label>Mensalidade</label>
+        <input name="monthly_fee" placeholder="0,00">
+
+        <label>Limite de leads</label>
+        <input type="number" name="lead_limit" value="100" min="0">
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Criar empresa
+        </button>
+      </form>
+    </div>
+    """.format(csrf=csrf_field())
+
+    return page("Nova empresa", content)
+
+
+@app.route("/empresa/<int:company_id>", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def company_detail(company_id):
+    company = get_company_or_404(company_id)
+
+    if request.method == "POST":
+        if current_user().role != ROLE_MASTER:
+            abort(403)
+
+        company.name = clean_text(request.form.get("name"), 180)
+        company.email = normalize_email(request.form.get("email"))
+        company.phone = clean_text(request.form.get("phone"), 40)
+        company.plan_name = clean_text(request.form.get("plan_name"), 100)
+        company.monthly_fee = money_value(request.form.get("monthly_fee"))
+        company.active = request.form.get("active") == "yes"
+
+        audit(
+            "EMPRESA_ATUALIZADA",
+            company.name,
+            company_id=company.id,
+            user_id=current_user().id
+        )
+
+        db.session.commit()
+        flash("Dados da empresa atualizados.", "success")
+        return redirect(url_for("company_detail", company_id=company.id))
+
+    users = User.query.filter_by(company_id=company.id).all()
+
+    user_rows = "".join(
+        "<tr><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            html.escape(u.name),
+            html.escape(u.email),
+            html.escape(u.role)
+        )
+        for u in users
+    )
+
+    content = """
+    <div class="panel">
+      <h3>{name}</h3>
+      <p>Plano: {plan}</p>
+      <p>Mensalidade: {fee}</p>
+      <p>Status: {active}</p>
+    </div>
+
+    {edit_form}
+
+    <div class="panel">
+      <h3>Usuários da empresa</h3>
+      <table>
+        <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th></tr></thead>
+        <tbody>{users}</tbody>
+      </table>
+    </div>
+    """.format(
+        name=html.escape(company.name),
+        plan=html.escape(company.plan_name or "-"),
+        fee=format_money(company.monthly_fee),
+        active="Ativa" if company.active else "Bloqueada",
+        users=user_rows,
+        edit_form=(
+            """
+            <div class="panel">
+              <h3>Editar empresa</h3>
+              <form method="post">
+                {csrf}
+                <label>Nome</label><input name="name" value="{name}">
+                <label>E-mail</label><input name="email" value="{email}">
+                <label>Telefone</label><input name="phone" value="{phone}">
+                <label>Plano</label><input name="plan_name" value="{plan}">
+                <label>Mensalidade</label><input name="monthly_fee" value="{fee}">
+                <label>Status</label>
+                <select name="active">
+                  <option value="yes" {yes}>Ativa</option>
+                  <option value="no" {no}>Bloqueada</option>
+                </select>
+                <button class="btn btn-primary" style="margin-top:15px">Salvar</button>
+              </form>
+            </div>
+            """.format(
+                csrf=csrf_field(),
+                name=html.escape(company.name, quote=True),
+                email=html.escape(company.email or "", quote=True),
+                phone=html.escape(company.phone or "", quote=True),
+                plan=html.escape(company.plan_name or "", quote=True),
+                fee=company.monthly_fee or 0,
+                yes="selected" if company.active else "",
+                no="selected" if not company.active else ""
+            )
+            if current_user().role == ROLE_MASTER else ""
+        )
+    )
+
+    return page("Detalhes da empresa", content)
+
+
+# ------------------------------------------------------------
+# USUÁRIOS E EQUIPE
+# ------------------------------------------------------------
+
+@app.route("/usuarios")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def users():
+    user = current_user()
+
+    if user.role == ROLE_MASTER:
+        records = User.query.order_by(User.created_at.desc()).all()
+    else:
+        records = User.query.filter_by(
+            company_id=user.company_id
+        ).order_by(User.created_at.desc()).all()
+
+    rows = ""
+
+    for item in records:
+        rows += """
+        <tr>
+          <td>{name}</td>
+          <td>{email}</td>
+          <td>{role}</td>
+          <td>{active}</td>
+        </tr>
+        """.format(
+            name=html.escape(item.name),
+            email=html.escape(item.email),
+            role=html.escape(item.role),
+            active="Ativo" if item.active else "Bloqueado"
+        )
+
+    content = """
+    <div class="panel">
+      <a class="btn btn-primary" href="{url}">Criar usuário</a>
+    </div>
+    <div class="panel table-wrap">
+      <table>
+        <thead>
+          <tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th></tr>
+        </thead>
+        <tbody>{rows}</tbody>
+      </table>
+    </div>
+    """.format(
+        url=url_for("create_user"),
+        rows=rows
+    )
+
+    return page("Gestão de usuários", content)
+
+
+@app.route("/usuarios/novo", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def create_user():
+    actor = current_user()
+
+    if request.method == "POST":
+        name = clean_text(request.form.get("name"), 180)
+        email = normalize_email(request.form.get("email"))
+        password = request.form.get("password", "")
+
+        if not name or not email or len(password) < 10:
+            flash("Informe nome, e-mail e senha com pelo menos 10 caracteres.", "warning")
+            return redirect(url_for("create_user"))
+
+        if User.query.filter_by(email=email).first():
+            flash("Este e-mail já está cadastrado.", "warning")
+            return redirect(url_for("create_user"))
+
+        if actor.role == ROLE_MASTER:
+            company_id = safe_int(request.form.get("company_id"))
+            role = clean_text(request.form.get("role"), 40)
+
+            if role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
+                abort(400)
+
+            if not company_id or not db.session.get(Company, company_id):
+                flash("Selecione uma empresa válida.", "warning")
+                return redirect(url_for("create_user"))
+
+        else:
+            company_id = actor.company_id
+            role = ROLE_COLLABORATOR
+
+        new_user = User(
+            company_id=company_id,
+            name=name,
+            email=email,
+            role=role,
+            active=True,
+            must_change_password=True,
+            created_at=utc_now()
+        )
+        new_user.set_password(password)
+
+        db.session.add(new_user)
+        audit(
+            "USUARIO_CRIADO",
+            email + " / " + role,
+            company_id=company_id,
+            user_id=actor.id
+        )
+        db.session.commit()
+
+        flash("Usuário criado. Ele deverá trocar a senha no primeiro acesso.", "success")
+        return redirect(url_for("users"))
+
+    if actor.role == ROLE_MASTER:
+        companies_list = Company.query.filter_by(active=True).all()
+        company_options = "".join(
+            '<option value="{}">{}</option>'.format(
+                c.id, html.escape(c.name)
+            )
+            for c in companies_list
+        )
+
+        role_field = """
+        <label>Perfil</label>
+        <select name="role">
+          <option value="COMPANY_ADMIN">Administrador da empresa</option>
+          <option value="COLLABORATOR">Colaborador</option>
+        </select>
+        """
+    else:
+        company_options = ""
+        role_field = (
+            '<input type="hidden" name="role" value="COLLABORATOR">'
+            '<p class="muted">Perfil: Colaborador</p>'
+        )
+
+    content = """
+    <div class="panel">
+      <form method="post">
+        {csrf}
+        <label>Nome completo</label>
+        <input name="name" required>
+
+        <label>E-mail de acesso</label>
+        <input type="email" name="email" required>
+
+        <label>Senha inicial</label>
+        <input type="password" name="password" minlength="10" required>
+
+        {role_field}
+
+        {company_field}
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Criar usuário
+        </button>
+      </form>
+    </div>
+    """.format(
+        csrf=csrf_field(),
+        role_field=role_field,
+        company_field=(
+            '<label>Empresa</label><select name="company_id" required>'
+            '<option value="">Selecione</option>'
+            + company_options
+            + '</select>'
+            if actor.role == ROLE_MASTER else ""
+        )
+    )
+
+    return page("Novo usuário", content)
+
+
+# ------------------------------------------------------------
+# CONTRATOS
+# ------------------------------------------------------------
+
+@app.route("/contratos")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def contracts():
+    user = current_user()
+
+    query = Contract.query
+
+    if user.role != ROLE_MASTER:
+        query = query.filter_by(company_id=user.company_id)
+
+    records = query.order_by(Contract.created_at.desc()).all()
+
+    rows = ""
+
+    for item in records:
+        company = db.session.get(Company, item.company_id)
+
+        rows += """
+        <tr>
+          <td>{company}</td>
+          <td>{title}</td>
+          <td>{status}</td>
+          <td>{amount}</td>
+        </tr>
+        """.format(
+            company=html.escape(company.name if company else "-"),
+            title=html.escape(item.title),
+            status=html.escape(item.status or "-"),
+            amount=format_money(item.amount)
+        )
+
+    content = """
+    <div class="panel">
+      <a class="btn btn-primary" href="{url}">Novo contrato</a>
+    </div>
+    <div class="panel table-wrap">
+      <table>
+        <thead><tr><th>Empresa</th><th>Contrato</th><th>Status</th><th>Valor</th></tr></thead>
+        <tbody>{rows}</tbody>
+      </table>
+    </div>
+    """.format(url=url_for("create_contract"), rows=rows)
+
+    return page("Contratos", content)
+
+
+@app.route("/contratos/novo", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def create_contract():
+    user = current_user()
+
+    if request.method == "POST":
+        if user.role == ROLE_MASTER:
+            company_id = safe_int(request.form.get("company_id"))
+            if not company_id or not db.session.get(Company, company_id):
+                abort(400)
+        else:
+            company_id = user.company_id
+
+        title = clean_text(request.form.get("title"), 180)
+
+        if not title:
+            flash("Informe o título do contrato.", "warning")
+            return redirect(url_for("create_contract"))
+
+        contract = Contract(
+            company_id=company_id,
+            title=title,
+            status=clean_text(request.form.get("status"), 50) or "Pendente",
+            amount=money_value(request.form.get("amount")),
+            start_date=parse_date(request.form.get("start_date")),
+            end_date=parse_date(request.form.get("end_date")),
+            notes=clean_text(request.form.get("notes"), 3000),
+            created_at=utc_now()
+        )
+
+        db.session.add(contract)
+        audit(
+            "CONTRATO_CRIADO",
+            title,
+            company_id=company_id,
+            user_id=user.id
+        )
+        db.session.commit()
+
+        flash("Contrato cadastrado.", "success")
+        return redirect(url_for("contracts"))
+
+    if user.role == ROLE_MASTER:
+        companies_list = Company.query.filter_by(active=True).all()
+        company_field = (
+            '<label>Empresa</label><select name="company_id" required>'
+            + "".join(
+                '<option value="{}">{}</option>'.format(
+                    c.id, html.escape(c.name)
+                )
+                for c in companies_list
+            )
+            + '</select>'
+        )
+    else:
+        company_field = ""
+
+    content = """
+    <div class="panel">
+      <form method="post">
+        {csrf}
+        {company_field}
+
+        <label>Título</label>
+        <input name="title" required>
+
+        <label>Status</label>
+        <select name="status">
+          <option>Pendente</option>
+          <option>Ativo</option>
+          <option>Encerrado</option>
+          <option>Cancelado</option>
+        </select>
+
+        <label>Valor</label>
+        <input name="amount">
+
+        <label>Início</label>
+        <input type="date" name="start_date">
+
+        <label>Fim</label>
+        <input type="date" name="end_date">
+
+        <label>Observações</label>
+        <textarea name="notes"></textarea>
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Salvar contrato
+        </button>
+      </form>
+    </div>
+    """.format(
+        csrf=csrf_field(),
+        company_field=company_field
+    )
+
+    return page("Novo contrato", content)
+
+
+# ============================================================
+# FIM DA PARTE 3/4
+# NÃO EXECUTE AINDA.
+# CONTINUE COM A PARTE 4.
+# ============================================================
+# ============================================================
+# VÉRTIKA LEAD HUNTER
+# PARTE 4/4 — FINANCEIRO, DISTRIBUIÇÃO, AUDITORIA E INICIALIZAÇÃO
+# Cole abaixo da Parte 3
+# ============================================================
+
+from sqlalchemy import text as sql_text
+
+
+# ------------------------------------------------------------
+# FINANCEIRO — FATURAS E PAGAMENTOS
+# ------------------------------------------------------------
+
+@app.route("/financeiro")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def finance():
+    user = current_user()
+
+    query = Invoice.query
+
+    if user.role != ROLE_MASTER:
+        query = query.filter_by(company_id=user.company_id)
+
+    records = query.order_by(Invoice.due_date.desc()).limit(500).all()
+
+    rows = ""
+
+    total_open = 0
+    total_paid = 0
+    total_overdue = 0
+
+    for invoice in records:
+        company = db.session.get(Company, invoice.company_id)
+
+        if invoice.status == "Pago":
+            total_paid += invoice.amount
+        else:
+            total_open += invoice.amount
+
+            if invoice.due_date and invoice.due_date < date.today():
+                total_overdue += invoice.amount
+
+        rows += """
+        <tr>
+          <td>{company}</td>
+          <td>{description}</td>
+          <td>{amount}</td>
+          <td>{due}</td>
+          <td>{status}</td>
+          <td>{action}</td>
+        </tr>
+        """.format(
+            company=html.escape(company.name if company else "-"),
+            description=html.escape(invoice.description),
+            amount=format_money(invoice.amount),
+            due=invoice.due_date.strftime("%d/%m/%Y"),
+            status=html.escape(invoice.status or "Aberta"),
+            action=(
+                '<form method="post" action="'
+                + url_for("mark_invoice_paid", invoice_id=invoice.id)
+                + '">'
+                + csrf_field()
+                + '<button class="btn btn-light">Marcar paga</button></form>'
+                if invoice.status != "Pago" else "—"
+            )
+        )
+
+    content = """
+    <div class="grid">
+      <div class="panel">
+        <div class="muted">Em aberto</div>
+        <div style="font-size:27px;font-weight:900">{open}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Recebido</div>
+        <div style="font-size:27px;font-weight:900">{paid}</div>
+      </div>
+      <div class="panel">
+        <div class="muted">Em atraso</div>
+        <div style="font-size:27px;font-weight:900">{overdue}</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <a class="btn btn-primary" href="{new_url}">Nova cobrança</a>
+    </div>
+
+    <div class="panel table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Empresa</th><th>Descrição</th><th>Valor</th>
+            <th>Vencimento</th><th>Status</th><th>Ação</th>
+          </tr>
+        </thead>
+        <tbody>{rows}</tbody>
+      </table>
+    </div>
+    """.format(
+        open=format_money(total_open),
+        paid=format_money(total_paid),
+        overdue=format_money(total_overdue),
+        new_url=url_for("create_invoice"),
+        rows=rows
+    )
+
+    return page("Financeiro", content, user)
+
+
+@app.route("/financeiro/nova", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def create_invoice():
+    user = current_user()
+
+    if request.method == "POST":
+        description = clean_text(request.form.get("description"), 220)
+        amount = money_value(request.form.get("amount"))
+        due_date = parse_date(request.form.get("due_date"))
+
+        if user.role == ROLE_MASTER:
+            company_id = safe_int(request.form.get("company_id"))
+            if not company_id or not db.session.get(Company, company_id):
+                abort(400)
+        else:
+            company_id = user.company_id
+
+        if not description or amount <= 0 or not due_date:
+            flash("Preencha descrição, valor e vencimento corretamente.", "warning")
+            return redirect(url_for("create_invoice"))
+
+        invoice = Invoice(
+            company_id=company_id,
+            description=description,
+            amount=amount,
+            due_date=due_date,
+            status="Aberta",
+            created_at=utc_now()
+        )
+
+        db.session.add(invoice)
+        audit(
+            "COBRANCA_CRIADA",
+            description + " — " + format_money(amount),
+            company_id=company_id,
+            user_id=user.id
+        )
+        db.session.commit()
+
+        flash("Cobrança cadastrada.", "success")
+        return redirect(url_for("finance"))
+
+    if user.role == ROLE_MASTER:
+        companies_list = Company.query.filter_by(active=True).all()
+        company_field = (
+            '<label>Empresa</label><select name="company_id" required>'
+            + "".join(
+                '<option value="{}">{}</option>'.format(
+                    c.id, html.escape(c.name)
+                )
+                for c in companies_list
+            )
+            + '</select>'
+        )
+    else:
+        company_field = ""
+
+    content = """
+    <div class="panel">
+      <form method="post">
+        {csrf}
+        {company_field}
+
+        <label>Descrição</label>
+        <input name="description" required maxlength="220">
+
+        <label>Valor</label>
+        <input name="amount" required placeholder="0,00">
+
+        <label>Vencimento</label>
+        <input type="date" name="due_date" required>
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Criar cobrança
+        </button>
+      </form>
+    </div>
+    """.format(
+        csrf=csrf_field(),
+        company_field=company_field
+    )
+
+    return page("Nova cobrança", content, user)
+
+
+@app.route("/financeiro/<int:invoice_id>/pago", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def mark_invoice_paid(invoice_id):
+    user = current_user()
+    invoice = db.session.get(Invoice, invoice_id)
+
+    if not invoice:
+        abort(404)
+
+    if user.role != ROLE_MASTER and invoice.company_id != user.company_id:
+        abort(403)
+
+    invoice.status = "Pago"
+    invoice.paid_at = utc_now()
+
+    audit(
+        "FATURA_PAGA",
+        "Fatura {} marcada como paga.".format(invoice.id),
+        company_id=invoice.company_id,
+        user_id=user.id
+    )
+
+    db.session.commit()
+    flash("Pagamento registrado manualmente.", "success")
+
+    return redirect(url_for("finance"))
+
+
+# ------------------------------------------------------------
+# REGRAS DE DISTRIBUIÇÃO DE LEADS
+# Somente MASTER cria regras e executa distribuição.
+# Só distribui leads com consent_share=True.
+# ------------------------------------------------------------
+
+@app.route("/distribuicao", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def routing():
+    if request.method == "POST":
+        name = clean_text(request.form.get("name"), 180)
+        company_id = safe_int(request.form.get("company_id"))
+        modality = clean_text(request.form.get("modality"), 100)
+        state = clean_text(request.form.get("state"), 80)
+        priority = safe_int(request.form.get("priority"), 10)
+
+        company = db.session.get(Company, company_id) if company_id else None
+
+        if not name or not company or not company.active:
+            flash("Informe uma regra e uma empresa ativa.", "warning")
+            return redirect(url_for("routing"))
+
+        if modality and modality not in MODALITIES:
+            flash("Modalidade inválida.", "warning")
+            return redirect(url_for("routing"))
+
+        rule = RoutingRule(
+            name=name,
+            modality=modality or None,
+            state=state or None,
+            company_id=company.id,
+            priority=max(1, min(priority, 1000)),
+            active=True,
+            created_at=utc_now()
+        )
+
+        db.session.add(rule)
+        audit(
+            "REGRA_DISTRIBUICAO_CRIADA",
+            name,
+            company_id=company.id,
+            user_id=current_user().id
+        )
+        db.session.commit()
+
+        flash("Regra de distribuição cadastrada.", "success")
+        return redirect(url_for("routing"))
+
+    rules = RoutingRule.query.order_by(
+        RoutingRule.priority.asc()
+    ).all()
+
+    rule_rows = ""
+
+    for rule in rules:
+        company = db.session.get(Company, rule.company_id)
+        rule_rows += """
+        <tr>
+          <td>{name}</td>
+          <td>{company}</td>
+          <td>{modality}</td>
+          <td>{state}</td>
+          <td>{priority}</td>
+          <td>{active}</td>
+        </tr>
+        """.format(
+            name=html.escape(rule.name),
+            company=html.escape(company.name if company else "-"),
+            modality=html.escape(rule.modality or "Todas"),
+            state=html.escape(rule.state or "Todos"),
+            priority=rule.priority,
+            active="Ativa" if rule.active else "Inativa"
+        )
+
+    companies_list = Company.query.filter_by(active=True).all()
+
+    company_options = "".join(
+        '<option value="{}">{}</option>'.format(
+            company.id, html.escape(company.name)
+        )
+        for company in companies_list
+    )
+
+    content = """
+    <div class="panel">
+      <h3>Nova regra</h3>
+      <form method="post">
+        {csrf}
+
+        <label>Nome da regra</label>
+        <input name="name" required>
+
+        <label>Empresa de destino</label>
+        <select name="company_id" required>
+          <option value="">Selecione</option>
+          {companies}
+        </select>
+
+        <label>Modalidade (opcional)</label>
+        <select name="modality">
+          <option value="">Todas</option>
+          {modalities}
+        </select>
+
+        <label>Estado (opcional)</label>
+        <input name="state" placeholder="Ex.: SP">
+
+        <label>Prioridade — menor número tem preferência</label>
+        <input type="number" name="priority" value="10" min="1" max="1000">
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Salvar regra
+        </button>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h3>Regras cadastradas</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Regra</th><th>Destino</th><th>Modalidade</th>
+            <th>Estado</th><th>Prioridade</th><th>Status</th></tr>
+          </thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Distribuição de oportunidades</h3>
+      <p>
+        A execução encaminha somente leads sem empresa, com autorização
+        explícita de compartilhamento e que correspondam a uma regra ativa.
+      </p>
+      <form method="post" action="{run_url}">
+        {csrf}
+        <button class="btn btn-gold">
+          Executar distribuição autorizada
+        </button>
+      </form>
+    </div>
+    """.format(
+        csrf=csrf_field(),
+        companies=company_options,
+        modalities="".join(
+            '<option value="{}">{}</option>'.format(
+                html.escape(m), html.escape(m)
+            )
+            for m in MODALITIES
+        ),
+        rows=rule_rows,
+        run_url=url_for("run_routing")
+    )
+
+    return page("Distribuição inteligente", content)
+
+
+@app.route("/distribuicao/executar", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def run_routing():
+    rules = RoutingRule.query.filter_by(
+        active=True
+    ).order_by(RoutingRule.priority.asc()).all()
+
+    candidates = Lead.query.filter(
+        Lead.company_id.is_(None),
+        Lead.consent_contact.is_(True),
+        Lead.consent_share.is_(True)
+    ).order_by(Lead.created_at.asc()).limit(500).all()
+
+    distributed = 0
+    skipped = 0
+
+    for lead in candidates:
+        selected_rule = None
+
+        for rule in rules:
+            company = db.session.get(Company, rule.company_id)
+
+            if not company or not company.active:
+                continue
+
+            if rule.modality and rule.modality != lead.modality:
+                continue
+
+            if rule.state and (
+                (lead.state or "").strip().lower()
+                != rule.state.strip().lower()
+            ):
+                continue
+
+            current_count = Lead.query.filter_by(
+                company_id=company.id
+            ).count()
+
+            if company.lead_limit and current_count >= company.lead_limit:
+                continue
+
+            selected_rule = rule
+            break
+
+        if not selected_rule:
+            skipped += 1
+            continue
+
+        lead.company_id = selected_rule.company_id
+        lead.updated_at = utc_now()
+
+        db.session.add(RoutingLog(
+            lead_id=lead.id,
+            company_id=selected_rule.company_id,
+            rule_id=selected_rule.id,
+            reason=(
+                "Distribuição automática por regra: "
+                + selected_rule.name
+                + ". Consentimento de compartilhamento registrado."
+            ),
+            created_at=utc_now()
+        ))
+
+        audit(
+            "LEAD_DISTRIBUIDO",
+            "Lead {} encaminhado pela regra {}.".format(
+                lead.id, selected_rule.name
+            ),
+            company_id=selected_rule.company_id,
+            user_id=current_user().id
+        )
+
+        distributed += 1
+
+    db.session.commit()
+
+    flash(
+        "Distribuição concluída: {} encaminhados; {} sem regra compatível, "
+        "sem capacidade ou sem destino.".format(distributed, skipped),
+        "success"
+    )
+
+    return redirect(url_for("routing"))
+
+
+# ------------------------------------------------------------
+# AUDITORIA
+# ------------------------------------------------------------
+
+@app.route("/auditoria")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def audit_page():
+    user = current_user()
+
+    query = AuditLog.query
+
+    if user.role != ROLE_MASTER:
+        query = query.filter_by(company_id=user.company_id)
+
+    records = query.order_by(
+        AuditLog.created_at.desc()
+    ).limit(500).all()
+
+    rows = ""
+
+    for item in records:
+        actor = db.session.get(User, item.user_id) if item.user_id else None
+
+        rows += """
+        <tr>
+          <td>{date}</td>
+          <td>{actor}</td>
+          <td>{action}</td>
+          <td>{details}</td>
+          <td>{ip}</td>
+        </tr>
+        """.format(
+            date=item.created_at.strftime("%d/%m/%Y %H:%M")
+                if item.created_at else "-",
+            actor=html.escape(actor.name if actor else "Sistema"),
+            action=html.escape(item.action),
+            details=html.escape(item.details or ""),
+            ip=html.escape(item.ip_address or "")
+        )
+
+    content = """
+    <div class="panel">
+      <h3>Registro de atividades</h3>
+      <p class="muted">
+        Exibição limitada aos registros que seu perfil pode consultar.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Data</th><th>Usuário</th><th>Ação</th>
+            <th>Detalhes</th><th>IP</th></tr>
+          </thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    </div>
+    """.format(rows=rows)
+
+    return page("Auditoria do sistema", content, user)
+
+
+# ------------------------------------------------------------
+# CENTRAL DE AJUDA
+# ------------------------------------------------------------
+
+@app.route("/ajuda")
+@login_required
+def help_center():
+    user = current_user()
+
+    query = HelpArticle.query.filter_by(active=True)
+
+    query = query.filter(
+        or_(
+            HelpArticle.role == "ALL",
+            HelpArticle.role == user.role
+        )
+    )
+
+    articles = query.order_by(
+        HelpArticle.category,
+        HelpArticle.title
+    ).all()
+
+    article_html = ""
+
+    for article in articles:
+        article_html += """
+        <div class="panel">
+          <div class="muted">{category}</div>
+          <h3>{title}</h3>
+          <p style="white-space:pre-wrap">{content}</p>
+        </div>
+        """.format(
+            category=html.escape(article.category or "Geral"),
+            title=html.escape(article.title),
+            content=html.escape(article.content)
+        )
+
+    if not articles:
+        article_html = """
+        <div class="panel">
+          <h3>Central de Ajuda</h3>
+          <p>
+            Consulte o administrador da plataforma para receber orientação
+            sobre os módulos disponíveis e as permissões do seu perfil.
+          </p>
+        </div>
+        """
+
+    content = """
+    <div class="panel">
+      <h3>Assistente Vértika</h3>
+      <p>
+        Esta central reúne orientações de utilização. Para dúvidas
+        específicas sobre acesso, dados ou atendimento, procure o
+        responsável pela sua empresa.
+      </p>
+      <p class="muted">
+        Nunca compartilhe sua senha ou dados de acesso com outras pessoas.
+      </p>
+    </div>
+    {articles}
+    """.format(articles=article_html)
+
+    return page("Central de Ajuda", content, user)
+
+
+# ------------------------------------------------------------
+# ALTERAÇÃO DE SENHA COM LOGIN
+# ------------------------------------------------------------
+
+@app.route("/minha-senha", methods=["GET", "POST"])
+@login_required
+def change_password():
+    user = current_user()
+
+    if request.method == "POST":
+        old_password = request.form.get("old_password", "")
+        new_password = request.form.get("new_password", "")
+        confirmation = request.form.get("confirmation", "")
+
+        if not user.verify_password(old_password):
+            flash("A senha atual está incorreta.", "error")
+
+        elif len(new_password) < 10:
+            flash("A nova senha deve ter pelo menos 10 caracteres.", "warning")
+
+        elif new_password != confirmation:
+            flash("A confirmação não corresponde à nova senha.", "warning")
+
+        elif old_password == new_password:
+            flash("Escolha uma senha diferente da atual.", "warning")
+
+        else:
+            user.set_password(new_password)
+            user.must_change_password = False
+
+            audit(
+                "SENHA_ALTERADA",
+                "Senha alterada pelo próprio usuário.",
+                company_id=user.company_id,
+                user_id=user.id
+            )
+
+            db.session.commit()
+
+            flash("Senha alterada com sucesso.", "success")
+            return redirect(url_for("dashboard"))
+
+    content = """
+    <div class="panel">
+      <form method="post">
+        {csrf}
+
+        <label>Senha atual</label>
+        <input type="password" name="old_password" required>
+
+        <label>Nova senha</label>
+        <input type="password" name="new_password" minlength="10" required>
+
+        <label>Confirme a nova senha</label>
+        <input type="password" name="confirmation" minlength="10" required>
+
+        <button class="btn btn-primary" style="margin-top:15px">
+          Alterar senha
+        </button>
+      </form>
+    </div>
+    """.format(csrf=csrf_field())
+
+    return page("Alterar minha senha", content, user)
+
+
+# ------------------------------------------------------------
+# MONITORAMENTO
+# ------------------------------------------------------------
+
+@app.route("/health")
+def health():
+    return jsonify({
+        "status": "ok",
+        "application": "Vertika Lead Hunter"
+    }), 200
+
+
+@app.route("/ready")
+def ready():
+    try:
+        db.session.execute(sql_text("SELECT 1"))
+        return jsonify({
+            "status": "ready",
+            "database": "connected"
+        }), 200
+    except Exception:
+        logger.exception("Verificação do banco falhou.")
+        return jsonify({
+            "status": "not_ready",
+            "database": "unavailable"
+        }), 503
+
+
+# ------------------------------------------------------------
+# PWA — MANIFEST
+# ------------------------------------------------------------
+
+@app.route("/manifest.webmanifest")
+def pwa_manifest():
+    data = {
+        "name": "Vértika Lead Hunter",
+        "short_name": "Lead Hunter",
+        "start_url": "/painel",
+        "display": "standalone",
+        "background_color": "#071426",
+        "theme_color": "#071426",
+        "lang": "pt-BR",
+        "icons": []
+    }
+
+    return Response(
+        json.dumps(data),
+        mimetype="application/manifest+json"
+    )
+
+
+@app.route("/service-worker.js")
+def service_worker():
+    # Não armazenar páginas privadas, sessões ou dados de leads.
+    code = """
+    self.addEventListener('install', event => {
+      self.skipWaiting();
+    });
+
+    self.addEventListener('activate', event => {
+      event.waitUntil(self.clients.claim());
+    });
+
+    self.addEventListener('fetch', event => {
+      // Sem cache de páginas ou dados privados.
+    });
+    """
+
+    response = Response(code, mimetype="application/javascript")
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache"
+
+    return response
+
+
+# ------------------------------------------------------------
+# REDIRECIONAMENTO DO PAINEL
+# ------------------------------------------------------------
+
+@app.route("/dashboard")
+@login_required
+def dashboard_alias():
+    return redirect(url_for("dashboard"))
+
+
+# ------------------------------------------------------------
+# ERROS
+# ------------------------------------------------------------
+
+@app.errorhandler(403)
+def forbidden(error):
+    user = current_user()
+
+    if user:
+        return page(
+            "Acesso não autorizado",
+            """
+            <div class="panel">
+              <h3>Você não tem permissão para acessar este conteúdo.</h3>
+              <p>Se acredita que isso é um erro, fale com o administrador.</p>
+              <a class="btn btn-primary" href="/painel">Voltar ao painel</a>
+            </div>
+            """,
+            user
+        ), 403
+
+    return "Acesso não autorizado.", 403
+
+
+@app.errorhandler(404)
+def not_found(error):
+    user = current_user()
+
+    if user:
+        return page(
+            "Página não encontrada",
+            """
+            <div class="panel">
+              <p>O endereço solicitado não existe.</p>
+              <a class="btn btn-primary" href="/painel">Voltar ao painel</a>
+            </div>
+            """,
+            user
+        ), 404
+
+    return "Página não encontrada.", 404
+
+
+# ------------------------------------------------------------
+# INICIALIZAÇÃO SEGURA DO BANCO
+# Não apaga tabelas ou registros.
+# Não utiliza drop_all().
+# ------------------------------------------------------------
+
+def add_missing_columns():
+    """
+    Adiciona somente colunas ausentes em tabelas existentes.
+    Não remove nem substitui dados.
+    """
+
+    additions = {
+        "users": {
+            "last_login": "DATETIME",
+            "last_seen": "DATETIME",
+            "must_change_password": "BOOLEAN DEFAULT FALSE"
+        },
+        "leads": {
+            "notes": "TEXT",
+            "consent_contact": "BOOLEAN DEFAULT FALSE",
+            "consent_share": "BOOLEAN DEFAULT FALSE",
+            "consent_text": "TEXT",
+            "consent_at": "DATETIME",
+            "updated_at": "DATETIME"
+        },
+        "companies": {
+            "contact_name": "VARCHAR(180)",
+            "address": "VARCHAR(300)",
+            "plan_name": "VARCHAR(100)",
+            "monthly_fee": "FLOAT DEFAULT 0",
+            "lead_limit": "INTEGER DEFAULT 100",
+            "contract_status": "VARCHAR(40)",
+            "contract_start": "DATE",
+            "contract_end": "DATE"
+        }
+    }
+
+    inspector = inspect(db.engine)
+    existing_tables = set(inspector.get_table_names())
+
+    for table_name, columns in additions.items():
+        if table_name not in existing_tables:
+            continue
+
+        existing_columns = {
+            col["name"] for col in inspector.get_columns(table_name)
+        }
+
+        for column_name, column_type in columns.items():
+            if column_name in existing_columns:
+                continue
+
+            # Nomes de tabela/coluna vêm exclusivamente do código fixo.
+            statement = (
+                'ALTER TABLE "'
+                + table_name
+                + '" ADD COLUMN "'
+                + column_name
+                + '" '
+                + column_type
+            )
+
+            try:
+                with db.engine.begin() as connection:
+                    connection.execute(sql_text(statement))
+
+                logger.info(
+                    "Coluna adicionada: %s.%s",
+                    table_name,
+                    column_name
+                )
+
+            except Exception:
+                logger.exception(
+                    "Não foi possível adicionar %s.%s",
+                    table_name,
+                    column_name
+                )
+                raise
+
+            # Atualiza o conjunto local para evitar tentativas repetidas.
+            existing_columns.add(column_name)
+
+
+def seed_help_articles():
+    if HelpArticle.query.count() > 0:
+        return
+
+    articles = [
+        HelpArticle(
+            title="Como acessar o sistema",
+            category="Acesso",
+            content=(
+                "Entre com seu e-mail e senha cadastrados. "
+                "Escolha o perfil correspondente ao seu acesso. "
+                "Se esquecer a senha, utilize a opção de recuperação."
+            ),
+            role="ALL",
+            active=True
+        ),
+        HelpArticle(
+            title="Como trabalhar com leads",
+            category="Oportunidades",
+            content=(
+                "Consulte somente as oportunidades disponíveis para seu perfil. "
+                "Registre o resultado dos contatos, atualize o status e "
+                "mantenha as observações profissionais e objetivas."
+            ),
+            role="ALL",
+            active=True
+        ),
+        HelpArticle(
+            title="Privacidade e consentimento",
+            category="LGPD",
+            content=(
+                "A autorização para contato e a autorização para compartilhar "
+                "dados são diferentes. Não compartilhe informações sem "
+                "autorização válida e finalidade compatível."
+            ),
+            role="ALL",
+            active=True
+        ),
+        HelpArticle(
+            title="Gestão da empresa",
+            category="Administração",
+            content=(
+                "Administradores gerenciam a equipe e consultam dados "
+                "da própria empresa. Não tente acessar registros de "
+                "outras empresas."
+            ),
+            role=ROLE_ADMIN,
+            active=True
+        ),
+        HelpArticle(
+            title="Gestão global",
+            category="MASTER",
+            content=(
+                "O perfil MASTER administra empresas, usuários, regras "
+                "de distribuição, contratos, financeiro e auditoria."
+            ),
+            role=ROLE_MASTER,
+            active=True
+        )
+    ]
+
+    db.session.add_all(articles)
+    db.session.commit()
+
+
+def bootstrap_master():
+    """
+    Cria o primeiro MASTER somente quando as variáveis
+    de ambiente estiverem configuradas.
+    Não altera usuários existentes.
+    """
+
+    email = normalize_email(
+        os.getenv("MASTER_EMAIL") or os.getenv("ADMIN_USER")
+    )
+    password = (
+        os.getenv("MASTER_PASSWORD")
+        or os.getenv("ADMIN_PASSWORD")
+        or ""
+    )
+    name = clean_text(
+        os.getenv("MASTER_NAME", "Administrador Vértika"),
+        180
+    )
+
+    if not email or not password:
+        logger.warning(
+            "MASTER não criado automaticamente. "
+            "Configure MASTER_EMAIL e MASTER_PASSWORD."
+        )
+        return
+
+    if len(password) < 12:
+        logger.warning(
+            "Senha do MASTER precisa ter pelo menos 12 caracteres."
+        )
+        return
+
+    existing_user = User.query.filter_by(email=email).first()
+
+    if existing_user:
+        if existing_user.role != ROLE_MASTER:
+            logger.warning(
+                "O e-mail configurado já pertence a outro perfil."
+            )
+        return
+
+    master = User(
+        name=name,
+        email=email,
+        password_hash=generate_password_hash(password),
+        role=ROLE_MASTER,
+        company_id=None,
+        active=True,
+        must_change_password=True,
+        created_at=utc_now()
+    )
+
+    db.session.add(master)
+    db.session.flush()
+
+    logger.info("Usuário MASTER criado.")
+
+
+def add_missing_columns():
+    """
+    Adiciona somente colunas ausentes.
+    Compatível com PostgreSQL e SQLite.
+    Não remove nem substitui dados existentes.
+    """
+
+    additions = {
+        "users": {
+            "last_login": "DATETIME",
+            "last_seen": "DATETIME",
+            "must_change_password": "BOOLEAN DEFAULT FALSE"
+        },
+        "leads": {
+            "city": "VARCHAR(120)",
+            "notes": "TEXT",
+            "consent_contact": "BOOLEAN DEFAULT FALSE",
+            "consent_share": "BOOLEAN DEFAULT FALSE",
+            "consent_text": "TEXT",
+            "consent_at": "DATETIME",
+            "updated_at": "DATETIME"
+        },
+        "companies": {
+            "contact_name": "VARCHAR(180)",
+            "address": "VARCHAR(300)",
+            "plan_name": "VARCHAR(100)",
+            "monthly_fee": "FLOAT DEFAULT 0",
+            "lead_limit": "INTEGER DEFAULT 100",
+            "active": "BOOLEAN DEFAULT TRUE",
+            "contract_status": "VARCHAR(40)",
+            "contract_start": "DATE",
+            "contract_end": "DATE"
+        }
+    }
+
+    dialect_name = db.engine.dialect.name
+
+    inspector = inspect(db.engine)
+    existing_tables = set(inspector.get_table_names())
+
+    for table_name, columns in additions.items():
+        if table_name not in existing_tables:
+            continue
+
+        existing_columns = {
+            col["name"] for col in inspector.get_columns(table_name)
+        }
+
+        for column_name, column_type in columns.items():
+            if column_name in existing_columns:
+                continue
+
+            # PostgreSQL utiliza TIMESTAMP no lugar de DATETIME.
+            database_type = column_type
+
+            if (
+                dialect_name == "postgresql"
+                and column_type.upper().startswith("DATETIME")
+            ):
+                database_type = column_type.replace(
+                    "DATETIME", "TIMESTAMP", 1
+                )
+
+            statement = (
+                'ALTER TABLE "'
+                + table_name
+                + '" ADD COLUMN "'
+                + column_name
+                + '" '
+                + database_type
+            )
+
+            try:
+                with db.engine.begin() as connection:
+                    connection.execute(sql_text(statement))
+
+                logger.info(
+                    "Coluna adicionada: %s.%s",
+                    table_name,
+                    column_name
+                )
+
+                existing_columns.add(column_name)
+
+            except Exception:
+                logger.exception(
+                    "Não foi possível adicionar %s.%s",
+                    table_name,
+                    column_name
+                )
+                raise
+def initialize_database():
+    with app.app_context():
+        db.create_all()
+
+        if db.engine.dialect.name == "postgresql":
+            with db.engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "ALTER TABLE public.users "
+                    "ADD COLUMN IF NOT EXISTS must_change_password "
+                    "BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+
+        add_missing_columns()
+        seed_help_articles()
+        bootstrap_master()
+        db.session.commit()
+# ------------------------------------------------------------
+# CABEÇALHOS DE SEGURANÇA
+# ------------------------------------------------------------
+
+@app.after_request
+def security_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=()"
     )
     response.headers["Cache-Control"] = "no-store"
 
@@ -8,6 +4337,19 @@
 # EXECUÇÃO LOCAL
 # Em produção, utilizar Gunicorn.
 # ------------------------------------------------------------
+
+# ------------------------------------------------------------
+# MÓDULO DE CAPTAÇÃO INTELIGENTE (Google Places)
+# Registrado após as rotas e dependências principais.
+# ------------------------------------------------------------
+from lead_intelligence import register_capture_module
+
+register_capture_module(
+    app, db, User, Lead, ROLE_MASTER, login_required, roles_required,
+    current_user, page, csrf_field, clean_text, normalize_phone,
+    normalize_email, utc_now, audit, flash, redirect, url_for, request,
+    html, logger
+)
 
 # Inicializa e atualiza o banco também quando o Gunicorn importa o app.
 initialize_database()
@@ -23,16 +4365,3 @@ if __name__ == "__main__":
 # ============================================================
 # FIM DA PARTE 4/4
 # ============================================================
-
-# ------------------------------------------------------------
-# MÓDULO DE CAPTAÇÃO INTELIGENTE (Google Places)
-# Ativado sem alterar tabelas ou registros existentes.
-# ------------------------------------------------------------
-from lead_intelligence import register_capture_module
-
-register_capture_module(
-    app, db, User, Lead, ROLE_MASTER, login_required, roles_required,
-    current_user, page, csrf_field, clean_text, normalize_phone,
-    normalize_email, utc_now, audit, flash, redirect, url_for, request,
-    html, logger
-)
