@@ -1390,7 +1390,14 @@ def api_capture_lead():
     name = clean_text(payload.get("name"), 180)
     phone = normalize_phone(payload.get("phone"))
     email = normalize_email(payload.get("email")) or None
-    modality = clean_text(payload.get("modality"), 100)
+    modality = clean_text(payload.get("modality") or payload.get("category"), 100)
+    vertical = clean_text(payload.get("vertical") or payload.get("segment"), 120)
+    campaign_id = safe_int(payload.get("campaign_id")) or source.campaign_id
+    campaign = db.session.get(Campaign, campaign_id) if campaign_id else None
+    external_lead_id = clean_text(payload.get("external_lead_id") or payload.get("lead_id"), 180)
+    qualification = payload.get("qualification_answers") or payload.get("answers") or {}
+    if not isinstance(qualification, dict):
+        qualification = {}
     state = clean_text(payload.get("state"), 80)
     city = clean_text(payload.get("city"), 120)
     consent_contact = payload.get("consent_contact")
@@ -1403,7 +1410,9 @@ def api_capture_lead():
     if (
         not name
         or len(phone) < 10
-        or modality not in MODALITIES
+        or not modality
+        or (not vertical and not campaign)
+        or (campaign_id and not campaign)
         or consent_contact is not True
         or not isinstance(consent_share, bool)
         or not contact_consent_text
@@ -1424,7 +1433,17 @@ def api_capture_lead():
     # Deduplicação global para evitar que uma mesma pessoa seja
     # encaminhada novamente por outra fonte. Não revela dados ou IDs
     # pertencentes a empresas parceiras.
-    duplicate = Lead.query.filter_by(phone=phone).first()
+    duplicate_query = Lead.query.filter_by(phone=phone)
+    if campaign_id:
+        duplicate_query = duplicate_query.filter_by(campaign_id=campaign_id)
+    else:
+        duplicate_query = duplicate_query.filter(Lead.campaign_id.is_(None))
+    duplicate = duplicate_query.first()
+    if external_lead_id:
+        external_duplicate = Lead.query.filter_by(
+            source_id=source.id, external_lead_id=external_lead_id
+        ).first()
+        duplicate = external_duplicate or duplicate
 
     if duplicate:
         source.last_received_at = utc_now()
@@ -1438,6 +1457,12 @@ def api_capture_lead():
         phone=phone,
         email=email,
         modality=modality,
+        campaign_id=campaign.id if campaign else None,
+        source_id=source.id,
+        external_lead_id=external_lead_id or None,
+        vertical=vertical or (campaign.segment if campaign else modality),
+        qualification_data=json.dumps(qualification, ensure_ascii=False)[:10000],
+        quality_score=0,
         state=state or None,
         city=city or None,
         status="Novo",
@@ -1469,6 +1494,9 @@ def api_capture_lead():
         "status": "created",
         "lead_id": lead.id,
         "source": source.name,
+        "campaign_id": lead.campaign_id,
+        "vertical": lead.vertical,
+        "quality_score": lead.quality_score,
         "distributed": distributed
     }), 201
 
@@ -4325,9 +4353,15 @@ def toggle_campaign(campaign_id):
 def integrations():
     if request.method == "POST":
         name = clean_text(request.form.get("name"), 120)
+        provider = clean_text(request.form.get("provider"), 40) or "Webhook"
+        campaign_id = safe_int(request.form.get("campaign_id"))
+        campaign = db.session.get(Campaign, campaign_id) if campaign_id else None
 
         if not name:
             flash("Informe o nome da integração.", "warning")
+            return redirect(url_for("integrations"))
+        if campaign_id and not campaign:
+            flash("Selecione uma campanha válida.", "warning")
             return redirect(url_for("integrations"))
 
         token = secrets.token_urlsafe(32)
@@ -4338,6 +4372,8 @@ def integrations():
         source = LeadSource(
             name=name,
             token_hash=token_hash,
+            campaign_id=campaign.id if campaign else None,
+            provider=provider,
             active=True,
             created_at=utc_now()
         )
@@ -4407,6 +4443,10 @@ def integrations():
             action=action_label
         )
 
+    campaign_options = "".join(
+        '<option value="{}">{}</option>'.format(c.id, html.escape(c.name))
+        for c in Campaign.query.filter_by(status="Ativa").order_by(Campaign.name).all()
+    )
     content = """
     <div class="panel">
       <h3>Nova fonte de captura</h3>
@@ -4418,7 +4458,18 @@ def integrations():
         {csrf}
         <label>Nome da origem</label>
         <input name="name" maxlength="120" required
-               placeholder="Ex.: Campanha de revisão de financiamento">
+               placeholder="Ex.: Formulário Google — campanha clínicas">
+        <div class="grid">
+          <div><label>Canal</label><select name="provider">
+            <option>Webhook</option><option>Google Ads</option><option>Meta Lead Ads</option>
+            <option>LinkedIn Lead Gen</option><option>TikTok Lead Generation</option>
+            <option>Formulário próprio</option><option>Parceiro autorizado</option><option>Importação CSV</option>
+          </select></div>
+          <div><label>Campanha vinculada</label><select name="campaign_id">
+            <option value="">Definir depois / várias campanhas</option>
+            {campaign_options}
+          </select></div>
+        </div>
         <button class="btn btn-primary" type="submit">
           Criar integração
         </button>
@@ -4440,7 +4491,7 @@ def integrations():
         </table>
       </div>
     </div>
-    """.format(csrf=csrf_field(), rows=rows)
+    """.format(csrf=csrf_field(), rows=rows, campaign_options=campaign_options)
 
     return page("Integrações de captura", content)
 
