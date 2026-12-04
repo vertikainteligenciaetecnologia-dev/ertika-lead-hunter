@@ -1382,7 +1382,17 @@ def login():
         password = request.form.get("password", "")
         selected_role = clean_text(request.form.get("role"), 40)
 
-        user = User.query.filter_by(email=email).first()
+        try:
+            user = User.query.filter_by(email=email).first()
+        except SQLAlchemyError:
+            db.session.rollback()
+            logger.exception("Falha ao consultar usuário durante o login.")
+            flash(
+                "O sistema não conseguiu acessar os dados de login. "
+                "Tente novamente em instantes.",
+                "error"
+            )
+            return redirect(url_for("login"))
 
         if (
             not user
@@ -1393,23 +1403,48 @@ def login():
         elif selected_role and selected_role != user.role:
             flash("O perfil selecionado não corresponde a este acesso.", "error")
         else:
+            user_id = user.id
+            company_id = user.company_id
+            must_change_password = bool(user.must_change_password)
+
+            # Salva os dados essenciais do acesso separadamente da auditoria.
+            try:
+                user.last_login = utc_now()
+                user.last_seen = utc_now()
+                db.session.commit()
+            except SQLAlchemyError:
+                db.session.rollback()
+                logger.exception(
+                    "Falha ao atualizar os dados de acesso do usuário."
+                )
+                flash(
+                    "Não foi possível concluir o acesso por uma falha "
+                    "ao atualizar os dados do usuário.",
+                    "error"
+                )
+                return redirect(url_for("login"))
+
             session.clear()
-            session["uid"] = user.id
+            session["uid"] = user_id
             session.permanent = True
 
-            user.last_login = utc_now()
-            user.last_seen = utc_now()
+            # Uma falha na auditoria não pode bloquear um login válido.
+            try:
+                audit(
+                    "LOGIN",
+                    "Acesso realizado.",
+                    company_id=company_id,
+                    user_id=user_id
+                )
+                db.session.commit()
+            except SQLAlchemyError:
+                db.session.rollback()
+                logger.exception(
+                    "Falha ao registrar auditoria do login; "
+                    "acesso autenticado foi mantido."
+                )
 
-            audit(
-                "LOGIN",
-                "Acesso realizado.",
-                company_id=user.company_id,
-                user_id=user.id
-            )
-
-            db.session.commit()
-
-            if user.must_change_password:
+            if must_change_password:
                 return redirect(url_for("change_password"))
 
             return redirect(url_for("dashboard"))
