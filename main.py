@@ -1095,6 +1095,7 @@ def navigation_items(user):
 
     elif user.role == ROLE_ADMIN:
         items += [
+            ("Campanhas", "campaigns"),
             ("Equipe", "users"),
             ("Contratos", "contracts"),
             ("Financeiro", "finance")
