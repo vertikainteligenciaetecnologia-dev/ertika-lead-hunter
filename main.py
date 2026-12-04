@@ -4347,8 +4347,12 @@ def security_headers(response):
 # Em produção, utilizar Gunicorn.
 # ------------------------------------------------------------
 
-# Inicializa e atualiza o banco também quando o Gunicorn importa o app.
-initialize_database()
+# Segurança: não executar criação/alteração de schema automaticamente
+# em cada inicialização do Gunicorn. Para uma migração planejada e aprovada,
+# habilite RUN_DB_MIGRATIONS=true temporariamente no ambiente isolado.
+# Em produção, não habilitar sem backup e autorização explícita.
+if os.getenv("RUN_DB_MIGRATIONS", "").strip().lower() == "true":
+    initialize_database()
 
 # Execução local
 if __name__ == "__main__":
