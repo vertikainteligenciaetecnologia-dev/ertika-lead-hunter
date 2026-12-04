@@ -817,6 +817,65 @@ class AccessControlTests(unittest.TestCase):
         self.assertIn("Autorizo compartilhar", lead.consent_text)
         self.assertEqual(lead.source, "Parceiro LGPD")
 
+    def test_webhook_auto_distributes_only_after_both_consents(self):
+        self.create_source("Parceiro com distribuição", "auto-route-token")
+        rule = hunter.RoutingRule(
+            name="Veículos para Empresa A",
+            modality=hunter.MODALITIES[0],
+            company_id=self.company_a.id,
+            active=True,
+            priority=1,
+        )
+        hunter.db.session.add(rule)
+        hunter.db.session.commit()
+        response = self.client.post(
+            "/api/v1/leads",
+            json={
+                "name": "Lead para distribuição automática",
+                "phone": "11922221111",
+                "modality": hunter.MODALITIES[0],
+                "consent_contact": True,
+                "consent_share": True,
+                "consent_text": "Autorizo contato.",
+                "consent_share_text": "Autorizo compartilhar com parceiro.",
+            },
+            headers={"Authorization": "Bearer auto-route-token"},
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.get_json()["distributed"])
+        lead = hunter.Lead.query.filter_by(phone="11922221111").one()
+        self.assertEqual(lead.company_id, self.company_a.id)
+        self.assertEqual(hunter.RoutingLog.query.count(), 1)
+
+    def test_public_form_auto_distributes_when_share_is_authorized(self):
+        rule = hunter.RoutingRule(
+            name="Consignado para Empresa A",
+            modality=hunter.MODALITIES[3],
+            company_id=self.company_a.id,
+            active=True,
+            priority=1,
+        )
+        hunter.db.session.add(rule)
+        hunter.db.session.commit()
+        page = self.client.get("/")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/captura",
+            data={
+                "_csrf_token": token,
+                "name": "Pessoa autorizou parceiro",
+                "phone": "11911112222",
+                "modality": hunter.MODALITIES[3],
+                "consent_contact": "yes",
+                "consent_share": "yes",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        lead = hunter.Lead.query.filter_by(phone="11911112222").one()
+        self.assertEqual(lead.company_id, self.company_a.id)
+        self.assertTrue(lead.consent_share)
+        self.assertEqual(hunter.RoutingLog.query.count(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
