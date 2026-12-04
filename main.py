@@ -1415,7 +1415,7 @@ def api_capture_lead():
         not name
         or len(phone) < 10
         or not modality
-        or (not vertical and not campaign)
+        or (not vertical and not campaign and modality not in MODALITIES)
         or (campaign_id and not campaign)
         or consent_contact is not True
         or not isinstance(consent_share, bool)
