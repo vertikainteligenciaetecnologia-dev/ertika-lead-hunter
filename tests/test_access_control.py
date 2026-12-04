@@ -158,6 +158,14 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login", response.headers.get("Location", ""))
 
+    def test_non_finite_money_values_are_rejected(self):
+        self.assertEqual(hunter.money_value("nan"), 0.0)
+        self.assertEqual(hunter.money_value("inf"), 0.0)
+        self.assertEqual(hunter.money_value("-inf"), 0.0)
+
+    def test_brazilian_currency_format_is_parsed(self):
+        self.assertEqual(hunter.money_value("R$ 1.234,56"), 1234.56)
+
 
 if __name__ == "__main__":
     unittest.main()
