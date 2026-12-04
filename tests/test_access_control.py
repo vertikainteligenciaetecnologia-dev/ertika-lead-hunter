@@ -293,10 +293,10 @@ class AccessControlTests(unittest.TestCase):
         page = self.client.get("/leads/importar")
         token = self.csrf_from(page)
         csv_data = (
-            "nome,telefone,modalidade,email,cidade,estado\\n"
+            "nome,telefone,modalidade,email,cidade,estado\n"
             "Lead CSV,11988887777,"
             + hunter.MODALITIES[0]
-            + ",csv@test.local,Sao Paulo,SP\\n"
+            + ",csv@test.local,Sao Paulo,SP\n"
         )
         response = self.client.post(
             "/leads/importar",
