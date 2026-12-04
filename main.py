@@ -381,6 +381,12 @@ class Lead(db.Model):
     state = db.Column(db.String(80))
     city = db.Column(db.String(120))
     modality = db.Column(db.String(100))
+    campaign_id = db.Column(db.Integer, db.ForeignKey("campaigns.id"), nullable=True)
+    source_id = db.Column(db.Integer, db.ForeignKey("lead_sources.id"), nullable=True)
+    external_lead_id = db.Column(db.String(180))
+    vertical = db.Column(db.String(120))
+    qualification_data = db.Column(db.Text)
+    quality_score = db.Column(db.Integer, default=0)
 
     status = db.Column(db.String(40), default="Novo")
     source = db.Column(db.String(120), default="Formulário")
@@ -398,12 +404,32 @@ class Lead(db.Model):
     assigned_user = db.relationship("User")
 
 
+class Campaign(db.Model):
+    __tablename__ = "campaigns"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=True)
+    name = db.Column(db.String(180), nullable=False)
+    segment = db.Column(db.String(120), nullable=False)
+    offer = db.Column(db.String(180), nullable=False)
+    description = db.Column(db.Text)
+    target_profile = db.Column(db.String(500))
+    region = db.Column(db.String(180))
+    status = db.Column(db.String(30), default="Rascunho", nullable=False)
+    qualification_questions = db.Column(db.Text)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, default=utc_now)
+    updated_at = db.Column(db.DateTime, default=utc_now)
+
+
 class LeadSource(db.Model):
     __tablename__ = "lead_sources"
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(120), nullable=False)
     token_hash = db.Column(db.String(64), unique=True, nullable=False)
+    campaign_id = db.Column(db.Integer, db.ForeignKey("campaigns.id"), nullable=True)
+    provider = db.Column(db.String(40), default="Webhook")
     active = db.Column(db.Boolean, default=True, nullable=False)
     last_received_at = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=utc_now)
@@ -1062,6 +1088,7 @@ def navigation_items(user):
             ("Contratos", "contracts"),
             ("Financeiro", "finance"),
             ("Distribuição", "routing"),
+            ("Campanhas", "campaigns"),
             ("Integrações", "integrations"),
             ("Auditoria", "audit_page")
         ]
@@ -4204,6 +4231,90 @@ def toggle_routing_rule(rule_id):
 
 
 # ------------------------------------------------------------
+# CAMPANHAS MULTISSETORIAIS
+# MASTER cria e administra campanhas globais nesta etapa inicial.
+# ------------------------------------------------------------
+
+@app.route("/campanhas", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def campaigns():
+    if request.method == "POST":
+        name = clean_text(request.form.get("name"), 180)
+        segment = clean_text(request.form.get("segment"), 120)
+        offer = clean_text(request.form.get("offer"), 180)
+        description = clean_text(request.form.get("description"), 3000)
+        target = clean_text(request.form.get("target_profile"), 500)
+        region = clean_text(request.form.get("region"), 180)
+        questions = clean_text(request.form.get("qualification_questions"), 3000)
+        if not all([name, segment, offer]):
+            flash("Informe nome, segmento e oferta para criar a campanha.", "warning")
+            return redirect(url_for("campaigns"))
+        campaign = Campaign(
+            name=name, segment=segment, offer=offer,
+            description=description, target_profile=target, region=region,
+            qualification_questions=questions, status="Ativa",
+            created_by=current_user().id, created_at=utc_now(), updated_at=utc_now()
+        )
+        db.session.add(campaign)
+        db.session.flush()
+        audit("CAMPANHA_CRIADA", "Campanha criada: " + name, user_id=current_user().id)
+        db.session.commit()
+        flash("Campanha criada. Agora associe uma fonte de captação.", "success")
+        return redirect(url_for("campaigns"))
+
+    records = Campaign.query.order_by(Campaign.created_at.desc()).all()
+    rows = ""
+    for c in records:
+        rows += """<tr><td>{name}</td><td>{segment}</td><td>{offer}</td>
+        <td>{region}</td><td>{status}</td><td>{count}</td><td>
+        <form method="post" action="{toggle}">{csrf}<button class="btn btn-light" type="submit">{action}</button></form>
+        </td></tr>""".format(
+            name=html.escape(c.name), segment=html.escape(c.segment),
+            offer=html.escape(c.offer), region=html.escape(c.region or "Não definida"),
+            status=html.escape(c.status), count=Lead.query.filter_by(campaign_id=c.id).count(),
+            toggle=url_for("toggle_campaign", campaign_id=c.id), csrf=csrf_field(),
+            action="Pausar" if c.status == "Ativa" else "Ativar"
+        )
+    content = """
+    <div class="panel"><h3>Nova campanha</h3>
+      <p>Defina quem você quer alcançar e qual necessidade a oferta resolve. A campanha organiza a captação; ela não cria anúncios nem ativa contas externas automaticamente.</p>
+      <form method="post">{csrf}
+        <div class="grid">
+          <div><label>Nome da campanha *</label><input name="name" maxlength="180" required placeholder="Ex.: Clínicas — agendamento online"></div>
+          <div><label>Segmento *</label><input name="segment" maxlength="120" required placeholder="Ex.: Saúde, automotivo, varejo, serviços"></div>
+          <div><label>Produto ou serviço ofertado *</label><input name="offer" maxlength="180" required placeholder="Ex.: Sistema de agendamento"></div>
+          <div><label>Região atendida</label><input name="region" maxlength="180" placeholder="Cidade, estado ou área"></div>
+        </div>
+        <label>Descrição da oferta</label><textarea name="description" maxlength="3000"></textarea>
+        <label>Perfil desejado e critérios de compatibilidade</label><textarea name="target_profile" maxlength="500" placeholder="Necessidade declarada, porte, região e outros critérios objetivos"></textarea>
+        <label>Perguntas de qualificação (uma por linha)</label><textarea name="qualification_questions" maxlength="3000" placeholder="Qual serviço procura?\nEm que prazo pretende contratar?"></textarea>
+        <button class="btn btn-primary" type="submit">Criar campanha</button>
+      </form>
+    </div>
+    <div class="panel"><h3>Campanhas cadastradas</h3><div class="table-wrap"><table>
+      <thead><tr><th>Campanha</th><th>Segmento</th><th>Oferta</th><th>Região</th><th>Status</th><th>Leads</th><th>Ação</th></tr></thead>
+      <tbody>{rows}</tbody></table></div></div>
+    """.format(csrf=csrf_field(), rows=rows or '<tr><td colspan="7">Nenhuma campanha cadastrada.</td></tr>')
+    return page("Campanhas de captação", content)
+
+
+@app.route("/campanhas/<int:campaign_id>/alternar", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def toggle_campaign(campaign_id):
+    campaign = db.session.get(Campaign, campaign_id)
+    if not campaign:
+        abort(404)
+    campaign.status = "Pausada" if campaign.status == "Ativa" else "Ativa"
+    campaign.updated_at = utc_now()
+    audit("CAMPANHA_ATUALIZADA", "{}: {}".format(campaign.name, campaign.status), user_id=current_user().id)
+    db.session.commit()
+    flash("Campanha {}.".format(campaign.status.lower()), "success")
+    return redirect(url_for("campaigns"))
+
+
+# ------------------------------------------------------------
 # INTEGRAÇÕES DE CAPTURA
 # Somente MASTER gerencia fontes e tokens de webhook.
 # ------------------------------------------------------------
@@ -4431,62 +4542,108 @@ def audit_page():
 @login_required
 def help_center():
     user = current_user()
+    term = clean_text(request.args.get("q"), 100).lower()
+    category = clean_text(request.args.get("categoria"), 80)
 
-    query = HelpArticle.query.filter_by(active=True)
+    role_articles = [
+        ("Primeiros passos", "Acesso", "Como entrar e navegar",
+         "Acesse com seu e-mail e senha cadastrados. Escolha o perfil correto. Use o menu lateral para abrir os módulos; no celular, deslize o menu horizontal. O botão Início retorna ao painel."),
+        ("Primeiros passos", "Acesso", "Esqueci minha senha",
+         "Na tela de login, toque em Esqueci minha senha e informe o e-mail cadastrado. O link é enviado se o serviço de e-mail estiver configurado. Confira spam e lixo eletrônico. O link expira em 30 minutos."),
+        ("Oportunidades", "Leads", "Como localizar um lead",
+         "Abra Leads e use os filtros e a pesquisa disponíveis. Abra o registro para consultar dados, histórico e ações permitidas. Colaboradores visualizam somente os leads atribuídos; administradores veem os leads da própria empresa."),
+        ("Oportunidades", "Leads", "Como atualizar o andamento",
+         "Abra o lead, confira os dados e atualize o status conforme o atendimento real: Novo, Em contato, Qualificado, Proposta, Convertido ou Perdido. Registre observações objetivas e o próximo acompanhamento. Não marque como convertido sem fechamento."),
+        ("Oportunidades", "Leads", "Como registrar um contato",
+         "Dentro do lead, registre o canal utilizado, o resultado da tentativa, uma nota objetiva e a data do próximo retorno. Evite inserir dados pessoais desnecessários nas observações."),
+        ("Privacidade", "LGPD", "Consentimento para contato e compartilhamento",
+         "A autorização para contato e a autorização para compartilhar dados são finalidades diferentes. Verifique o texto, a origem e a data da autorização antes de contatar ou encaminhar. Não presuma consentimento por encontrar um telefone na internet."),
+        ("Privacidade", "LGPD", "O que fazer com um lead sem autorização",
+         "Não faça contato nem encaminhe o registro quando faltar autorização aplicável. Siga o procedimento do responsável pela privacidade da empresa para corrigir, restringir ou excluir o registro conforme a política de retenção."),
+        ("Campanhas", "Captação", "Como funciona uma campanha",
+         "Uma campanha define segmento, oferta, público desejado, região e critérios de qualificação. A fonte envia os dados autorizados; o sistema registra a origem e associa a oportunidade à campanha. Campanha criada não significa que anúncios ou conectores externos já estejam ativos."),
+        ("Campanhas", "Captação", "Como interpretar a qualidade do lead",
+         "Use os dados declarados pela pessoa, a compatibilidade com a oferta e a região atendida. Confira telefone e respostas antes de abordar. Não trate uma pontuação como garantia de compra ou aprovação."),
+        ("Integrações", "Captação", "Como conectar uma fonte por webhook",
+         "No perfil MASTER, abra Integrações, crie uma fonte e guarde o token exibido uma única vez. Configure o serviço autorizado para enviar POST JSON ao endpoint informado com Authorization: Bearer SEU_TOKEN. Faça primeiro um teste com dados fictícios e consentimento de teste. Nunca compartilhe o token em mensagens ou repositórios."),
+        ("Integrações", "Captação", "Por que uma integração não está recebendo leads",
+         "Confira se a fonte está ativa, se o token é o correto, se o endpoint está acessível e se o JSON contém nome, telefone, modalidade/categoria e consentimentos exigidos. Consulte os logs do provedor. Tokens perdidos devem ser revogados/desativados e substituídos."),
+        ("Painel", "Relatórios", "Como interpretar os números do painel",
+         "O painel resume os registros visíveis ao seu perfil e os respectivos status. Os números mudam conforme a equipe atualiza o funil. Leads sem atualização podem indicar necessidade de acompanhamento, não necessariamente falta de interesse."),
+        ("Conta", "Segurança", "Como proteger sua conta",
+         "Use senha exclusiva e forte, bloqueie o celular quando não estiver usando e saia da conta em aparelhos compartilhados. Não envie senha, token ou código de recuperação a ninguém. Avise o administrador se suspeitar de acesso indevido."),
+        ("Administrador", "Equipe", "Como administrar a equipe",
+         "O administrador da empresa gerencia os usuários vinculados à própria empresa e acompanha seus leads. Revise os acessos quando alguém sair da equipe. Não compartilhe contas entre colaboradores."),
+        ("MASTER", "Gestão", "Como gerenciar empresas e integrações",
+         "MASTER tem visão global para administrar empresas, usuários, campanhas, fontes, distribuição, contratos, financeiro e auditoria. Confirme a empresa e a campanha antes de alterar regras. Desative imediatamente credenciais comprometidas."),
+        ("MASTER", "Gestão", "Como acompanhar a auditoria",
+         "Abra Auditoria para revisar ações registradas, usuário, data e detalhes disponíveis. Use os registros para investigar alterações e acessos. A auditoria não substitui backups nem controles de acesso.")
+    ]
+    allowed = {"ALL", user.role}
+    items = [x for x in role_articles if x[0] not in ("MASTER", "Administrador") or
+             (x[0] == "MASTER" and user.role == ROLE_MASTER) or
+             (x[0] == "Administrador" and user.role in (ROLE_MASTER, ROLE_ADMIN))]
+    try:
+        db_articles = HelpArticle.query.filter(
+            HelpArticle.active.is_(True),
+            or_(HelpArticle.role == "ALL", HelpArticle.role == user.role)
+        ).order_by(HelpArticle.category, HelpArticle.title).all()
+        for a in db_articles:
+            items.append(("Artigos cadastrados", a.category or "Geral", a.title, a.content))
+    except SQLAlchemyError:
+        db.session.rollback()
+        logger.exception("Não foi possível carregar artigos cadastrados da ajuda.")
 
-    query = query.filter(
-        or_(
-            HelpArticle.role == "ALL",
-            HelpArticle.role == user.role
+    if term:
+        items = [x for x in items if term in " ".join(x).lower()]
+    if category:
+        items = [x for x in items if x[1].lower() == category.lower()]
+
+    categories = sorted({x[1] for x in role_articles})
+    cards = ""
+    for group, cat, title, body in items:
+        cards += """
+        <details class="panel help-article" open>
+          <summary style="cursor:pointer;font-weight:800">{title}
+            <span class="muted" style="font-size:12px"> · {category}</span>
+          </summary>
+          <p style="white-space:pre-wrap;line-height:1.7;margin-top:14px">{body}</p>
+        </details>
+        """.format(title=html.escape(title), category=html.escape(cat),
+                   body=html.escape(body))
+    if not cards:
+        cards = '<div class="panel"><b>Nenhum resultado encontrado.</b><p>Tente outra palavra ou remova o filtro.</p></div>'
+    options = '<option value="">Todas as categorias</option>'
+    for cat in categories:
+        options += '<option value="{0}" {1}>{0}</option>'.format(
+            html.escape(cat), "selected" if cat == category else ""
         )
-    )
-
-    articles = query.order_by(
-        HelpArticle.category,
-        HelpArticle.title
-    ).all()
-
-    article_html = ""
-
-    for article in articles:
-        article_html += """
-        <div class="panel">
-          <div class="muted">{category}</div>
-          <h3>{title}</h3>
-          <p style="white-space:pre-wrap">{content}</p>
-        </div>
-        """.format(
-            category=html.escape(article.category or "Geral"),
-            title=html.escape(article.title),
-            content=html.escape(article.content)
-        )
-
-    if not articles:
-        article_html = """
-        <div class="panel">
-          <h3>Central de Ajuda</h3>
-          <p>
-            Consulte o administrador da plataforma para receber orientação
-            sobre os módulos disponíveis e as permissões do seu perfil.
-          </p>
-        </div>
-        """
-
     content = """
-    <div class="panel">
-      <h3>Assistente Vértika</h3>
-      <p>
-        Esta central reúne orientações de utilização. Para dúvidas
-        específicas sobre acesso, dados ou atendimento, procure o
-        responsável pela sua empresa.
-      </p>
-      <p class="muted">
-        Nunca compartilhe sua senha ou dados de acesso com outras pessoas.
-      </p>
+    <div class="panel" style="background:linear-gradient(135deg,#071426,#123b63);color:white">
+      <h2 style="margin-top:0">Como podemos ajudar?</h2>
+      <p style="color:#d5e2ef">Encontre orientações práticas para usar o Lead Hunter com segurança.</p>
+      <form method="get" action="{url}" class="grid">
+        <div><label style="color:white">Pesquisar na ajuda</label>
+          <input name="q" value="{q}" placeholder="Ex.: cadastrar campanha, lead, senha..."></div>
+        <div><label style="color:white">Categoria</label>
+          <select name="categoria">{options}</select></div>
+        <div style="align-self:end"><button class="btn btn-gold" type="submit">Buscar artigos</button>
+          <a class="btn btn-light" href="{url}">Limpar</a></div>
+      </form>
     </div>
-    {articles}
-    """.format(articles=article_html)
-
+    <div class="grid">
+      <div class="panel"><b>Primeiros passos</b><p class="muted">Login, navegação e recuperação de acesso.</p></div>
+      <div class="panel"><b>Operação</b><p class="muted">Leads, campanhas, qualificação e acompanhamento.</p></div>
+      <div class="panel"><b>Integrações</b><p class="muted">Fontes, webhooks e diagnóstico.</p></div>
+      <div class="panel"><b>Segurança</b><p class="muted">Permissões, consentimento e proteção de dados.</p></div>
+    </div>
+    <h3>Artigos e tutoriais ({count})</h3>
+    {cards}
+    <div class="panel"><h3>Precisa de ajuda humana?</h3>
+      <p>Fale com o administrador da sua empresa. Se o problema envolver acesso, informe o horário, a página e a mensagem de erro — nunca envie sua senha ou token.</p>
+    </div>
+    """.format(url=url_for("help_center"), q=html.escape(term), options=options,
+               count=len(items), cards=cards)
     return page("Central de Ajuda", content, user)
 
 
@@ -4768,67 +4925,10 @@ def not_found(error):
 # ------------------------------------------------------------
 
 def seed_help_articles():
+    # Artigos operacionais ficam disponíveis na Central de Ajuda mesmo
+    # quando a tabela ainda não recebeu conteúdo personalizado.
     if HelpArticle.query.count() > 0:
         return
-
-    articles = [
-        HelpArticle(
-            title="Como acessar o sistema",
-            category="Acesso",
-            content=(
-                "Entre com seu e-mail e senha cadastrados. "
-                "Escolha o perfil correspondente ao seu acesso. "
-                "Se esquecer a senha, utilize a opção de recuperação."
-            ),
-            role="ALL",
-            active=True
-        ),
-        HelpArticle(
-            title="Como trabalhar com leads",
-            category="Oportunidades",
-            content=(
-                "Consulte somente as oportunidades disponíveis para seu perfil. "
-                "Registre o resultado dos contatos, atualize o status e "
-                "mantenha as observações profissionais e objetivas."
-            ),
-            role="ALL",
-            active=True
-        ),
-        HelpArticle(
-            title="Privacidade e consentimento",
-            category="LGPD",
-            content=(
-                "A autorização para contato e a autorização para compartilhar "
-                "dados são diferentes. Não compartilhe informações sem "
-                "autorização válida e finalidade compatível."
-            ),
-            role="ALL",
-            active=True
-        ),
-        HelpArticle(
-            title="Gestão da empresa",
-            category="Administração",
-            content=(
-                "Administradores gerenciam a equipe e consultam dados "
-                "da própria empresa. Não tente acessar registros de "
-                "outras empresas."
-            ),
-            role=ROLE_ADMIN,
-            active=True
-        ),
-        HelpArticle(
-            title="Gestão global",
-            category="MASTER",
-            content=(
-                "O perfil MASTER administra empresas, usuários, regras "
-                "de distribuição, contratos, financeiro e auditoria."
-            ),
-            role=ROLE_MASTER,
-            active=True
-        )
-    ]
-
-    db.session.add_all(articles)
     db.session.commit()
 
 
@@ -4911,7 +5011,17 @@ def add_missing_columns():
             "consent_share": "BOOLEAN DEFAULT FALSE",
             "consent_text": "TEXT",
             "consent_at": "DATETIME",
-            "updated_at": "DATETIME"
+            "updated_at": "DATETIME",
+            "campaign_id": "INTEGER",
+            "source_id": "INTEGER",
+            "external_lead_id": "VARCHAR(180)",
+            "vertical": "VARCHAR(120)",
+            "qualification_data": "TEXT",
+            "quality_score": "INTEGER DEFAULT 0"
+        },
+        "lead_sources": {
+            "campaign_id": "INTEGER",
+            "provider": "VARCHAR(40) DEFAULT 'Webhook'"
         },
         "companies": {
             "contact_name": "VARCHAR(180)",
