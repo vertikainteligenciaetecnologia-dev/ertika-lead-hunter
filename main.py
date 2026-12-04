@@ -3244,13 +3244,30 @@ def create_contract():
             flash("Informe o título do contrato.", "warning")
             return redirect(url_for("create_contract"))
 
+        contract_status = clean_text(request.form.get("status"), 50) or "Pendente"
+        contract_amount = money_value(request.form.get("amount"))
+        contract_start = parse_date(request.form.get("start_date"))
+        contract_end = parse_date(request.form.get("end_date"))
+
+        if contract_status not in ("Pendente", "Ativo", "Encerrado", "Cancelado"):
+            flash("Selecione um status válido para o contrato.", "warning")
+            return redirect(url_for("create_contract"))
+
+        if contract_amount < 0:
+            flash("O valor do contrato não pode ser negativo.", "warning")
+            return redirect(url_for("create_contract"))
+
+        if contract_start and contract_end and contract_end < contract_start:
+            flash("O fim do contrato não pode ser anterior ao início.", "warning")
+            return redirect(url_for("create_contract"))
+
         contract = Contract(
             company_id=company_id,
             title=title,
-            status=clean_text(request.form.get("status"), 50) or "Pendente",
-            amount=money_value(request.form.get("amount")),
-            start_date=parse_date(request.form.get("start_date")),
-            end_date=parse_date(request.form.get("end_date")),
+            status=contract_status,
+            amount=contract_amount,
+            start_date=contract_start,
+            end_date=contract_end,
             notes=clean_text(request.form.get("notes"), 3000),
             created_at=utc_now()
         )
