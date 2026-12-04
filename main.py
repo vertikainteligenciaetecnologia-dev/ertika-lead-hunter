@@ -2516,9 +2516,23 @@ def import_leads():
                     invalid += 1
                     continue
 
-                existing = Lead.query.filter_by(phone=phone).first()
+                # Deduplicação respeita o escopo do tenant.
+                # MASTER importa para a fila central (sem empresa);
+                # cada empresa compara somente seus próprios registros.
+                existing_query = Lead.query.filter_by(phone=phone)
 
-                if existing:
+                if user.role == ROLE_MASTER:
+                    existing_query = existing_query.filter(
+                        Lead.company_id.is_(None)
+                    )
+                else:
+                    if not user.company_id:
+                        abort(403)
+                    existing_query = existing_query.filter_by(
+                        company_id=user.company_id
+                    )
+
+                if existing_query.first():
                     duplicates += 1
                     continue
 
