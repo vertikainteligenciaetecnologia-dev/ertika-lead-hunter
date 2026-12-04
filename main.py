@@ -1483,6 +1483,18 @@ def public_capture():
         )
 
     try:
+        # Evita criar oportunidades duplicadas quando a pessoa envia
+        # novamente o formulário. A resposta pública não revela se já
+        # existe um cadastro nem altera consentimentos anteriores.
+        existing = Lead.query.filter_by(phone=phone).first()
+        if existing:
+            flash(
+                "Solicitação recebida. A equipe poderá entrar em contato "
+                "conforme a autorização fornecida.",
+                "success"
+            )
+            return redirect(url_for("landing") + "#cadastro")
+
         lead = Lead(
             company_id=None,
             assigned_user_id=None,
