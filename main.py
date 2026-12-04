@@ -2941,7 +2941,7 @@ def create_company():
         <label>Mensalidade</label>
         <input name="monthly_fee" placeholder="0,00">
 
-        <label>Limite de leads</label>
+        <label>Limite de leads (0 = sem limite)</label>
         <input type="number" name="lead_limit" value="100" min="0">
 
         <button class="btn btn-primary" style="margin-top:15px">
@@ -2966,9 +2966,18 @@ def company_detail(company_id):
 
         new_name = clean_text(request.form.get("name"), 180)
         new_monthly_fee = money_value(request.form.get("monthly_fee"))
+        new_lead_limit = safe_int(request.form.get("lead_limit"))
 
-        if not new_name or new_monthly_fee < 0:
-            flash("Informe um nome e uma mensalidade válida (não negativa).", "warning")
+        if (
+            not new_name
+            or new_monthly_fee < 0
+            or new_lead_limit is None
+            or new_lead_limit < 0
+        ):
+            flash(
+                "Informe nome, mensalidade não negativa e limite de leads válido.",
+                "warning"
+            )
             return redirect(url_for("company_detail", company_id=company.id))
 
         company.name = new_name
@@ -2976,6 +2985,7 @@ def company_detail(company_id):
         company.phone = clean_text(request.form.get("phone"), 40)
         company.plan_name = clean_text(request.form.get("plan_name"), 100)
         company.monthly_fee = new_monthly_fee
+        company.lead_limit = new_lead_limit
         company.active = request.form.get("active") == "yes"
 
         audit(
@@ -3006,6 +3016,7 @@ def company_detail(company_id):
       <p>Plano: {plan}</p>
       <p>Mensalidade: {fee}</p>
       <p>Status: {active}</p>
+      <p>Limite de leads: {limit}</p>
     </div>
 
     {edit_form}
@@ -3022,6 +3033,7 @@ def company_detail(company_id):
         plan=html.escape(company.plan_name or "-"),
         fee=format_money(company.monthly_fee),
         active="Ativa" if company.active else "Bloqueada",
+        limit="Sem limite" if not company.lead_limit else company.lead_limit,
         users=user_rows,
         edit_form=(
             """
@@ -3034,6 +3046,8 @@ def company_detail(company_id):
                 <label>Telefone</label><input name="phone" value="{phone}">
                 <label>Plano</label><input name="plan_name" value="{plan}">
                 <label>Mensalidade</label><input name="monthly_fee" value="{fee}">
+                <label>Limite de leads (0 = sem limite)</label>
+                <input type="number" name="lead_limit" min="0" value="{lead_limit}">
                 <label>Status</label>
                 <select name="active">
                   <option value="yes" {yes}>Ativa</option>
@@ -3049,6 +3063,7 @@ def company_detail(company_id):
                 phone=html.escape(company.phone or "", quote=True),
                 plan=html.escape(company.plan_name or "", quote=True),
                 fee=company.monthly_fee or 0,
+                lead_limit=company.lead_limit or 0,
                 yes="selected" if company.active else "",
                 no="selected" if not company.active else ""
             )
