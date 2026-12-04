@@ -288,6 +288,143 @@ class AccessControlTests(unittest.TestCase):
         self.assertNotIn("Lead B privado", exported_names)
         workbook.close()
 
+    def test_csv_import_button_creates_lead_without_inventing_consent(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/leads/importar")
+        token = self.csrf_from(page)
+        csv_data = (
+            "nome,telefone,modalidade,email,cidade,estado\\n"
+            "Lead CSV,11988887777,"
+            + hunter.MODALITIES[0]
+            + ",csv@test.local,Sao Paulo,SP\\n"
+        )
+        response = self.client.post(
+            "/leads/importar",
+            data={
+                "_csrf_token": token,
+                "file": (io.BytesIO(csv_data.encode("utf-8")), "leads.csv"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 302)
+        lead = hunter.Lead.query.filter_by(phone="11988887777").one()
+        self.assertEqual(lead.company_id, self.company_a.id)
+        self.assertFalse(lead.consent_contact)
+        self.assertFalse(lead.consent_share)
+
+    def test_csv_export_respects_company_scope(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/leads/exportar")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Lead A atribuído", response.get_data(as_text=True))
+        self.assertNotIn("Lead B privado", response.get_data(as_text=True))
+
+    def test_lead_update_form_saves_status_and_contact_history(self):
+        self.login_as(self.admin_a)
+        page = self.client.get(f"/lead/{self.lead_a_assigned.id}")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/lead/{self.lead_a_assigned.id}",
+            data={
+                "_csrf_token": token,
+                "status": "Em contato",
+                "notes": "Primeiro atendimento realizado",
+                "channel": "WhatsApp",
+                "result": "Atendeu",
+                "contact_notes": "Solicitou retorno",
+                "next_followup": "2026-12-10T10:00",
+                "assigned_user_id": str(self.collab_a.id),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(self.lead_a_assigned)
+        self.assertEqual(self.lead_a_assigned.status, "Em contato")
+        self.assertEqual(self.lead_a_assigned.notes, "Primeiro atendimento realizado")
+        self.assertEqual(
+            hunter.ContactLog.query.filter_by(
+                lead_id=self.lead_a_assigned.id
+            ).count(),
+            1,
+        )
+
+    def test_admin_create_user_button_creates_collaborator(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/usuarios/novo")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/usuarios/novo",
+            data={
+                "_csrf_token": token,
+                "name": "Colaborador Novo",
+                "email": "novo-colaborador@test.local",
+                "password": "senha-inicial-123",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        user = hunter.User.query.filter_by(
+            email="novo-colaborador@test.local"
+        ).one()
+        self.assertEqual(user.company_id, self.company_a.id)
+        self.assertEqual(user.role, hunter.ROLE_COLLABORATOR)
+        self.assertTrue(user.must_change_password)
+
+    def test_master_create_company_button_creates_company(self):
+        self.login_as(self.master)
+        page = self.client.get("/empresas/nova")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/empresas/nova",
+            data={
+                "_csrf_token": token,
+                "name": "Empresa Nova",
+                "document": "12345678000199",
+                "monthly_fee": "500,00",
+                "lead_limit": "50",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        company = hunter.Company.query.filter_by(name="Empresa Nova").one()
+        self.assertEqual(company.monthly_fee, 500.0)
+        self.assertEqual(company.lead_limit, 50)
+
+    def test_invoice_creation_button_saves_charge(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/financeiro/nova")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/financeiro/nova",
+            data={
+                "_csrf_token": token,
+                "description": "Mensalidade de teste",
+                "amount": "199,90",
+                "due_date": "2026-12-20",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        invoice = hunter.Invoice.query.one()
+        self.assertEqual(invoice.company_id, self.company_a.id)
+        self.assertEqual(invoice.amount, 199.90)
+
+    def test_master_create_routing_rule_button_saves_rule(self):
+        self.login_as(self.master)
+        page = self.client.get("/distribuicao")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/distribuicao",
+            data={
+                "_csrf_token": token,
+                "name": "Regra de veículos",
+                "company_id": str(self.company_a.id),
+                "modality": hunter.MODALITIES[0],
+                "state": "SP",
+                "priority": "1",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        rule = hunter.RoutingRule.query.one()
+        self.assertEqual(rule.company_id, self.company_a.id)
+        self.assertEqual(rule.priority, 1)
+
     def test_admin_cannot_assign_lead_to_other_company_collaborator(self):
         collaborator_b = self.make_user(
             "collab-b@test.local", hunter.ROLE_COLLABORATOR,
