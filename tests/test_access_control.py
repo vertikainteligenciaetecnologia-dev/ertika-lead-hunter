@@ -692,11 +692,6 @@ class AccessControlTests(unittest.TestCase):
         raw_token = match.group(1).decode("utf-8")
         source = hunter.LeadSource.query.one()
         self.assertEqual(source.name, "Parceiro de campanhas")
-        self.assertNotEqual(
-            source.token_hash,
-            hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-            if False else raw_token,
-        )
         self.assertEqual(
             source.token_hash,
             hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
