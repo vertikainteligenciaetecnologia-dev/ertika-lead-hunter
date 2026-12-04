@@ -21,7 +21,7 @@ def register_capture_module(app, db, User, Lead, ROLE_MASTER, login_required,
     # navigation_items é função global do main.py; o módulo acrescenta o link
     # sem alterar as opções já existentes.
     import sys
-    main_module = sys.modules.get("main")
+    main_module = sys.modules.get("main") or sys.modules.get("__main__")
     if main_module and hasattr(main_module, "navigation_items"):
         original = main_module.navigation_items
 
