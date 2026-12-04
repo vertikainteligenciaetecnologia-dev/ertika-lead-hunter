@@ -1,3 +1,4 @@
+import hashlib
 import io
 import os
 import re
@@ -123,6 +124,16 @@ class AccessControlTests(unittest.TestCase):
         with self.client.session_transaction() as sess:
             sess["_csrf_token"] = token
         return token
+
+    def create_source(self, name, token, active=True):
+        source = hunter.LeadSource(
+            name=name,
+            token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+            active=active,
+        )
+        hunter.db.session.add(source)
+        hunter.db.session.commit()
+        return source
 
     def test_admin_sees_only_own_company_leads(self):
         self.login_as(self.admin_a)
@@ -593,7 +604,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertIsNone(lead.company_id)
 
     def test_authenticated_lead_webhook_creates_and_deduplicates(self):
-        hunter.app.config["LEAD_CAPTURE_API_TOKEN"] = "test-integration-token"
+        self.create_source("Campanha autorizada", "test-integration-token")
         headers = {"Authorization": "Bearer test-integration-token"}
         payload = {
             "name": "Lead de integração",
@@ -634,7 +645,7 @@ class AccessControlTests(unittest.TestCase):
         )
 
     def test_lead_webhook_rejects_missing_consent_or_bad_token(self):
-        hunter.app.config["LEAD_CAPTURE_API_TOKEN"] = "test-integration-token"
+        self.create_source("Integração teste", "test-integration-token")
         payload = {
             "name": "Lead sem autorização",
             "phone": "11966665555",
@@ -658,6 +669,85 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(missing_share.status_code, 400)
         self.assertEqual(
             hunter.Lead.query.filter_by(phone="11966665555").count(),
+            0,
+        )
+
+    def test_master_can_create_integration_and_receive_one_time_token(self):
+        self.login_as(self.master)
+        page = self.client.get("/integracoes")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/integracoes",
+            data={
+                "_csrf_token": token,
+                "name": "Parceiro de campanhas",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        match = re.search(
+            rb'<pre id="new-source-token"[^>]*>([^<]+)</pre>',
+            response.data,
+        )
+        self.assertIsNotNone(match)
+        raw_token = match.group(1).decode("utf-8")
+        source = hunter.LeadSource.query.one()
+        self.assertEqual(source.name, "Parceiro de campanhas")
+        self.assertNotEqual(
+            source.token_hash,
+            hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            if False else raw_token,
+        )
+        self.assertEqual(
+            source.token_hash,
+            hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+        )
+        self.assertIn(b"no-store", response.headers.get("Cache-Control", "").encode())
+
+    def test_master_can_activate_and_deactivate_integration(self):
+        source = self.create_source("Fonte alternável", "toggle-token")
+        self.login_as(self.master)
+        page = self.client.get("/integracoes")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/integracoes/{source.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(source)
+        self.assertFalse(source.active)
+
+        page = self.client.get("/integracoes")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/integracoes/{source.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(source)
+        self.assertTrue(source.active)
+
+    def test_admin_cannot_manage_global_integrations(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/integracoes")
+        self.assertEqual(response.status_code, 403)
+
+    def test_disabled_integration_token_is_rejected(self):
+        self.create_source("Fonte desativada", "disabled-token", active=False)
+        response = self.client.post(
+            "/api/v1/leads",
+            json={
+                "name": "Lead não recebido",
+                "phone": "11955554444",
+                "modality": hunter.MODALITIES[0],
+                "consent_contact": True,
+                "consent_share": False,
+                "consent_text": "Autorizo contato.",
+            },
+            headers={"Authorization": "Bearer disabled-token"},
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(
+            hunter.Lead.query.filter_by(phone="11955554444").count(),
             0,
         )
 
