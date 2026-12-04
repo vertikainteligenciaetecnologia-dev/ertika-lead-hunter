@@ -237,6 +237,117 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(invoice.status, "Pago")
         self.assertIsNotNone(invoice.paid_at)
 
+    def test_admin_cannot_mark_another_company_invoice_paid(self):
+        self.login_as(self.admin_a)
+        invoice = hunter.Invoice(
+            company_id=self.company_b.id,
+            description="Fatura privada",
+            amount=300.00,
+            due_date=hunter.utc_now().date(),
+            status="Aberta",
+        )
+        hunter.db.session.add(invoice)
+        hunter.db.session.commit()
+        page = self.client.get("/financeiro")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/financeiro/{invoice.id}/pago",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 403)
+        hunter.db.session.refresh(invoice)
+        self.assertEqual(invoice.status, "Aberta")
+
+    def test_collaborator_cannot_open_another_company_lead_directly(self):
+        self.login_as(self.collab_a)
+        response = self.client.get(f"/lead/{self.lead_b.id}")
+        self.assertEqual(response.status_code, 404)
+
+    def test_admin_cannot_assign_lead_to_other_company_collaborator(self):
+        collaborator_b = self.make_user(
+            "collab-b@test.local", hunter.ROLE_COLLABORATOR,
+            self.company_b.id
+        )
+        hunter.db.session.commit()
+        self.login_as(self.admin_a)
+        response = self.client.post(
+            f"/lead/{self.lead_a_assigned.id}",
+            data={
+                "status": "Novo",
+                "notes": "Tentativa inválida",
+                "assigned_user_id": str(collaborator_b.id),
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        hunter.db.session.refresh(self.lead_a_assigned)
+        self.assertEqual(self.lead_a_assigned.assigned_user_id, self.collab_a.id)
+
+    def test_distribution_button_shares_only_with_both_consents(self):
+        authorized = hunter.Lead(
+            company_id=None,
+            name="Lead autorizado",
+            phone="31999990004",
+            modality=hunter.MODALITIES[0],
+            status="Novo",
+            consent_contact=True,
+            consent_share=True,
+        )
+        contact_only = hunter.Lead(
+            company_id=None,
+            name="Lead sem compartilhamento",
+            phone="31999990005",
+            modality=hunter.MODALITIES[0],
+            status="Novo",
+            consent_contact=True,
+            consent_share=False,
+        )
+        rule = hunter.RoutingRule(
+            name="Veículos SP",
+            modality=hunter.MODALITIES[0],
+            company_id=self.company_a.id,
+            priority=1,
+            active=True,
+        )
+        hunter.db.session.add_all([authorized, contact_only, rule])
+        hunter.db.session.commit()
+        self.login_as(self.master)
+        page = self.client.get("/distribuicao")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/distribuicao/executar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(authorized)
+        hunter.db.session.refresh(contact_only)
+        self.assertEqual(authorized.company_id, self.company_a.id)
+        self.assertIsNone(contact_only.company_id)
+        self.assertEqual(hunter.RoutingLog.query.count(), 1)
+
+    def test_public_capture_keeps_partner_sharing_optional(self):
+        page = self.client.get("/")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/captura",
+            data={
+                "_csrf_token": token,
+                "name": "Pessoa de teste",
+                "phone": "(11) 99999-0000",
+                "email": "pessoa@test.local",
+                "modality": hunter.MODALITIES[0],
+                "consent_contact": "yes",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        lead = hunter.Lead.query.filter_by(
+            phone="11999990000"
+        ).one()
+        self.assertTrue(lead.consent_contact)
+        self.assertFalse(lead.consent_share)
+        self.assertIsNone(lead.company_id)
+
 
 if __name__ == "__main__":
     unittest.main()
