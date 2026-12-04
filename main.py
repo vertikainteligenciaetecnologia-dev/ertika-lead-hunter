@@ -11,6 +11,7 @@ import io
 import json
 import secrets
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import urlparse
@@ -127,7 +128,12 @@ def money_value(value):
         raw = raw.replace("R$", "").replace(" ", "")
         if "," in raw:
             raw = raw.replace(".", "").replace(",", ".")
-        return round(float(raw), 2)
+        value = float(raw)
+        # Bloqueia NaN e infinito, que poderiam passar por validações
+        # comuns de valor positivo e contaminar contratos/cobranças.
+        if not math.isfinite(value):
+            return 0.0
+        return round(value, 2)
     except (ValueError, TypeError):
         return 0.0
 
