@@ -12,6 +12,7 @@ import json
 import secrets
 import logging
 import math
+from openpyxl import Workbook
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import urlparse
@@ -2105,6 +2106,7 @@ def leads():
           Pesquisar
         </button>
         <a class="btn btn-light" href="{export_url}">Exportar CSV</a>
+        <a class="btn btn-light" href="{xlsx_url}">Exportar Excel</a>
         <a class="btn btn-light" href="{import_url}">Importar CSV</a>
       </form>
     </div>
@@ -2140,6 +2142,7 @@ def leads():
             for m in MODALITIES
         ),
         export_url=url_for("export_leads"),
+        xlsx_url=url_for("export_leads_xlsx"),
         import_url=url_for("import_leads"),
         count=len(records),
         rows=rows
@@ -2759,6 +2762,63 @@ def export_leads():
         "attachment; filename=vertika_leads.csv"
     )
 
+    return response
+
+
+@app.route("/leads/exportar.xlsx")
+@login_required
+def export_leads_xlsx():
+    records = lead_scope(
+        Lead.query.order_by(Lead.created_at.desc())
+    ).limit(10000).all()
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Oportunidades"
+    sheet.append([
+        "Nome", "Telefone", "E-mail", "Modalidade",
+        "Cidade", "Estado", "Status", "Origem",
+        "Consentimento contato", "Consentimento compartilhamento",
+        "Data cadastro"
+    ])
+
+    for cell in sheet[1]:
+        cell.font = __import__("openpyxl").styles.Font(bold=True)
+
+    for lead in records:
+        sheet.append([
+            csv_safe(lead.name),
+            csv_safe(lead.phone),
+            csv_safe(lead.email),
+            csv_safe(lead.modality),
+            csv_safe(lead.city),
+            csv_safe(lead.state),
+            csv_safe(lead.status),
+            csv_safe(lead.source),
+            "Sim" if lead.consent_contact else "Não",
+            "Sim" if lead.consent_share else "Não",
+            lead.created_at.isoformat() if lead.created_at else ""
+        ])
+
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    for column, width in {
+        "A": 28, "B": 18, "C": 30, "D": 26, "E": 20,
+        "F": 14, "G": 18, "H": 24, "I": 22, "J": 30, "K": 24
+    }.items():
+        sheet.column_dimensions[column].width = width
+
+    output = io.BytesIO()
+    workbook.save(output)
+    output.seek(0)
+
+    response = Response(
+        output.getvalue(),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    response.headers["Content-Disposition"] = (
+        "attachment; filename=vertika_leads.xlsx"
+    )
     return response
 
 
