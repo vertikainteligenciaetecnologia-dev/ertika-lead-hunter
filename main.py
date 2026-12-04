@@ -1392,7 +1392,7 @@ def api_capture_lead():
 
     consent_text = "Contato: " + contact_consent_text
     if consent_share:
-        consent_text += "\\nCompartilhamento: " + share_consent_text
+        consent_text += "\nCompartilhamento: " + share_consent_text
 
     duplicate = Lead.query.filter_by(
         phone=phone,
