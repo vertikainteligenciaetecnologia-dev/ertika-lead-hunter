@@ -173,6 +173,34 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/minha-senha", response.headers.get("Location", ""))
 
+    def test_inactive_company_blocks_existing_user_session(self):
+        self.company_a.active = False
+        hunter.db.session.commit()
+        self.login_as(self.admin_a)
+        response = self.client.get("/leads")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response.headers.get("Location", ""))
+        with self.client.session_transaction() as sess:
+            self.assertNotIn("uid", sess)
+
+    def test_inactive_company_blocks_new_login(self):
+        self.company_a.active = False
+        hunter.db.session.commit()
+        page = self.client.get("/login")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/login",
+            data={
+                "_csrf_token": token,
+                "email": "admin-a@test.local",
+                "password": "test-password-123",
+                "role": hunter.ROLE_ADMIN,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn("uid", sess)
+
     def test_calculator_is_available_to_company_collaborator(self):
         self.login_as(self.collab_a)
         response = self.client.get("/calculadora-reducao-juros")
