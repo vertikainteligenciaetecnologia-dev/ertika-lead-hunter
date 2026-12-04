@@ -942,22 +942,22 @@ class AccessControlTests(unittest.TestCase):
     def test_login_handles_database_query_failure_without_creating_session(self):
         with self.client.session_transaction() as sess:
             sess.clear()
-        login_page = self.client.get("/login")
-        token = self.csrf_from(login_page)
-        with patch.object(
-            hunter.User.query,
-            "filter_by",
-            side_effect=hunter.SQLAlchemyError("database unavailable"),
-        ):
-            response = self.client.post(
-                "/login",
-                data={
-                    "_csrf_token": token,
-                    "email": "master@test.local",
-                    "password": "test-password-123",
-                    "role": hunter.ROLE_MASTER,
-                },
-            )
+        token = self.set_csrf()
+        with patch.object(hunter, "current_user", return_value=None):
+            with patch.object(
+                hunter.User.query,
+                "filter_by",
+                side_effect=hunter.SQLAlchemyError("database unavailable"),
+            ):
+                response = self.client.post(
+                    "/login",
+                    data={
+                        "_csrf_token": token,
+                        "email": "master@test.local",
+                        "password": "test-password-123",
+                        "role": hunter.ROLE_MASTER,
+                    },
+                )
 
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login", response.headers["Location"])
