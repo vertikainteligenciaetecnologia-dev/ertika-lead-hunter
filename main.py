@@ -1062,6 +1062,7 @@ def navigation_items(user):
             ("Contratos", "contracts"),
             ("Financeiro", "finance"),
             ("Distribuição", "routing"),
+            ("Integrações", "integrations"),
             ("Auditoria", "audit_page")
         ]
 
@@ -4053,6 +4054,162 @@ def run_routing():
     )
 
     return redirect(url_for("routing"))
+
+
+# ------------------------------------------------------------
+# INTEGRAÇÕES DE CAPTURA
+# Somente MASTER gerencia fontes e tokens de webhook.
+# ------------------------------------------------------------
+
+@app.route("/integracoes", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def integrations():
+    if request.method == "POST":
+        name = clean_text(request.form.get("name"), 120)
+
+        if not name:
+            flash("Informe o nome da integração.", "warning")
+            return redirect(url_for("integrations"))
+
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(
+            token.encode("utf-8")
+        ).hexdigest()
+
+        source = LeadSource(
+            name=name,
+            token_hash=token_hash,
+            active=True,
+            created_at=utc_now()
+        )
+        db.session.add(source)
+        db.session.flush()
+        audit(
+            "INTEGRACAO_CRIADA",
+            "Fonte de captura criada: " + name,
+            user_id=current_user().id
+        )
+        db.session.commit()
+
+        endpoint_url = request.url_root.rstrip("/") + url_for("api_capture_lead")
+        content = """
+        <div class="panel">
+          <h3>Integração criada: {name}</h3>
+          <p><b>URL do webhook</b></p>
+          <p><code>{endpoint}</code></p>
+          <p><b>Token Bearer — exibido somente agora</b></p>
+          <pre id="new-source-token" style="white-space:pre-wrap;overflow-wrap:anywhere">{token}</pre>
+          <p class="muted">
+            Copie e guarde este token no serviço autorizado que enviará
+            os leads. Por segurança, ele não poderá ser consultado novamente.
+            Se perder o token, crie uma nova integração.
+          </p>
+          <a class="btn btn-primary" href="{back}">Voltar às integrações</a>
+        </div>
+        """.format(
+            name=html.escape(name),
+            endpoint=html.escape(endpoint_url),
+            token=html.escape(token),
+            back=url_for("integrations")
+        )
+        return page("Integração criada", content)
+
+    records = LeadSource.query.order_by(
+        LeadSource.created_at.desc()
+    ).all()
+
+    rows = ""
+    for source in records:
+        action_label = "Desativar" if source.active else "Ativar"
+        last_received = (
+            source.last_received_at.strftime("%d/%m/%Y %H:%M")
+            if source.last_received_at else "Ainda não recebeu"
+        )
+        rows += """
+        <tr>
+          <td>{name}</td>
+          <td>{status}</td>
+          <td>{last_received}</td>
+          <td>
+            <form method="post" action="{toggle_url}">
+              {csrf}
+              <button class="btn btn-light" type="submit">{action}</button>
+            </form>
+          </td>
+        </tr>
+        """.format(
+            name=html.escape(source.name),
+            status="Ativa" if source.active else "Desativada",
+            last_received=last_received,
+            toggle_url=url_for("toggle_lead_source", source_id=source.id),
+            csrf=csrf_field(),
+            action=action_label
+        )
+
+    content = """
+    <div class="panel">
+      <h3>Nova fonte de captura</h3>
+      <p>
+        Crie uma credencial individual para um formulário, campanha
+        ou parceiro autorizado enviar oportunidades para a fila central.
+      </p>
+      <form method="post">
+        {csrf}
+        <label>Nome da origem</label>
+        <input name="name" maxlength="120" required
+               placeholder="Ex.: Campanha de revisão de financiamento">
+        <button class="btn btn-primary" type="submit">
+          Criar integração
+        </button>
+      </form>
+    </div>
+    <div class="panel">
+      <h3>Fontes cadastradas</h3>
+      <p class="muted">
+        Desativar uma fonte bloqueia imediatamente os envios feitos com
+        o token correspondente. A distribuição continua exigindo
+        consentimento explícito de contato e compartilhamento.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Origem</th><th>Status</th><th>Último recebimento</th><th>Ação</th></tr>
+          </thead>
+          <tbody>{rows}</tbody>
+        </table>
+      </div>
+    </div>
+    """.format(csrf=csrf_field(), rows=rows)
+
+    return page("Integrações de captura", content)
+
+
+@app.route("/integracoes/<int:source_id>/alternar", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def toggle_lead_source(source_id):
+    source = db.session.get(LeadSource, source_id)
+    if not source:
+        abort(404)
+
+    source.active = not source.active
+    audit(
+        "INTEGRACAO_ATUALIZADA",
+        "{}: {}".format(
+            source.name,
+            "Ativada" if source.active else "Desativada"
+        ),
+        user_id=current_user().id
+    )
+    db.session.commit()
+    flash(
+        "Integração {}.".format(
+            "ativada" if source.active else "desativada"
+        ),
+        "success"
+    )
+    return redirect(url_for("integrations"))
 
 
 # ------------------------------------------------------------
