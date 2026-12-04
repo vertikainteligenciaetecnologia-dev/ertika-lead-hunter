@@ -1431,6 +1431,24 @@ def api_capture_lead():
     if consent_share:
         consent_text += "\nCompartilhamento: " + share_consent_text
 
+    # Pontuação inicial explicável: apenas completude e compatibilidade declarada.
+    # Não representa probabilidade garantida de compra.
+    quality_score = 30  # manifestação explícita e consentimento de contato
+    quality_reasons = ["Consentimento de contato registrado"]
+    if campaign:
+        quality_score += 25
+        quality_reasons.append("Associado a uma campanha ativa")
+    if len(phone) >= 10:
+        quality_score += 15
+        quality_reasons.append("Telefone com formato válido")
+    if email:
+        quality_score += 10
+        quality_reasons.append("E-mail informado")
+    if qualification:
+        quality_score += 20
+        quality_reasons.append("Respostas de qualificação fornecidas")
+    quality_score = min(100, quality_score)
+
     # Deduplicação global para evitar que uma mesma pessoa seja
     # encaminhada novamente por outra fonte. Não revela dados ou IDs
     # pertencentes a empresas parceiras.
@@ -1462,8 +1480,11 @@ def api_capture_lead():
         source_id=source.id,
         external_lead_id=external_lead_id or None,
         vertical=vertical or (campaign.segment if campaign else modality),
-        qualification_data=json.dumps(qualification, ensure_ascii=False)[:10000],
-        quality_score=0,
+        qualification_data=json.dumps({
+            "answers": qualification,
+            "quality_reasons": quality_reasons
+        }, ensure_ascii=False)[:10000],
+        quality_score=quality_score,
         state=state or None,
         city=city or None,
         status="Novo",
