@@ -1394,6 +1394,7 @@ def api_capture_lead():
     vertical = clean_text(payload.get("vertical") or payload.get("segment"), 120)
     campaign_id = safe_int(payload.get("campaign_id")) or source.campaign_id
     campaign = db.session.get(Campaign, campaign_id) if campaign_id else None
+    modality = modality or (campaign.offer if campaign else vertical)
     external_lead_id = clean_text(payload.get("external_lead_id") or payload.get("lead_id"), 180)
     qualification = payload.get("qualification_answers") or payload.get("answers") or {}
     if not isinstance(qualification, dict):
