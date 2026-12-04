@@ -14,9 +14,13 @@ permissions:
 
 jobs:
   validate:
-    name: Compile and run isolated tests
+    name: Python ${{ matrix.python-version }} — compile and isolated tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
     env:
       DATABASE_URL: "sqlite:///:memory:"
       SECRET_KEY: test-only-secret-key
@@ -26,7 +30,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install dependencies
         run: |
