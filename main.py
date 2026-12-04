@@ -4237,6 +4237,7 @@ def add_missing_columns():
             "plan_name": "VARCHAR(100)",
             "monthly_fee": "FLOAT DEFAULT 0",
             "lead_limit": "INTEGER DEFAULT 100",
+            "active": "BOOLEAN DEFAULT TRUE",
             "contract_status": "VARCHAR(40)",
             "contract_start": "DATE",
             "contract_end": "DATE"
