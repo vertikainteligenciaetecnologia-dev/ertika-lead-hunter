@@ -1182,8 +1182,23 @@ class AccessControlTests(unittest.TestCase):
         self.assertTrue(lead.consent_contact)
         self.assertFalse(lead.consent_share)
 
-    def test_non_master_cannot_create_campaigns(self):
+    def test_company_admin_can_create_campaign_for_own_company(self):
         self.login_as(self.admin_a)
+        page = self.client.get("/campanhas")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        response = self.client.post("/campanhas", data={
+            "_csrf_token": token,
+            "name": "Empresa A — captação",
+            "segment": "Serviços",
+            "offer": "Atendimento automatizado",
+        })
+        self.assertEqual(response.status_code, 302)
+        campaign = hunter.Campaign.query.one()
+        self.assertEqual(campaign.company_id, self.company_a.id)
+
+    def test_collaborator_cannot_manage_campaigns(self):
+        self.login_as(self.collab_a)
         response = self.client.get("/campanhas")
         self.assertEqual(response.status_code, 403)
 
