@@ -1,6 +1,8 @@
+import io
 import os
 import re
 import unittest
+from openpyxl import load_workbook
 
 # The test process always uses an isolated in-memory database.
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
@@ -262,6 +264,24 @@ class AccessControlTests(unittest.TestCase):
         self.login_as(self.collab_a)
         response = self.client.get(f"/lead/{self.lead_b.id}")
         self.assertEqual(response.status_code, 404)
+
+    def test_excel_export_is_real_and_respects_company_scope(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/leads/exportar.xlsx")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "spreadsheetml.sheet",
+            response.headers.get("Content-Type", "")
+        )
+        workbook = load_workbook(io.BytesIO(response.data), read_only=True)
+        sheet = workbook["Oportunidades"]
+        rows = list(sheet.values)
+        self.assertEqual(rows[0][0], "Nome")
+        exported_names = [row[0] for row in rows[1:]]
+        self.assertIn("Lead A atribuído", exported_names)
+        self.assertIn("Lead A sem responsável", exported_names)
+        self.assertNotIn("Lead B privado", exported_names)
+        workbook.close()
 
     def test_admin_cannot_assign_lead_to_other_company_collaborator(self):
         collaborator_b = self.make_user(
