@@ -1114,5 +1114,85 @@ class AccessControlTests(unittest.TestCase):
             hunter.db.session.get(hunter.RoutingRule, rule.id).active
         )
 
+    def test_help_center_has_searchable_role_aware_guides(self):
+        self.login_as(self.master)
+        response = self.client.get("/ajuda?q=campanha")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Como funciona uma campanha".encode("utf-8"), response.data)
+        self.assertIn("Integrações".encode("utf-8"), response.data)
+
+    def test_company_user_does_not_see_master_help_articles(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/ajuda")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Como gerenciar empresas e integrações".encode("utf-8"), response.data)
+
+    def test_master_can_create_and_pause_multisector_campaign(self):
+        self.login_as(self.master)
+        page = self.client.get("/campanhas")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        response = self.client.post("/campanhas", data={
+            "_csrf_token": token,
+            "name": "Clínicas — agendamento",
+            "segment": "Saúde",
+            "offer": "Sistema de agendamento",
+            "region": "São Paulo",
+            "target_profile": "Clínicas que declararam precisar organizar agendamentos",
+            "qualification_questions": "Qual sistema utiliza?",
+        })
+        self.assertEqual(response.status_code, 302)
+        campaign = hunter.Campaign.query.one()
+        self.assertEqual(campaign.segment, "Saúde")
+        self.assertEqual(campaign.status, "Ativa")
+        token = self.set_csrf()
+        response = self.client.post(
+            f"/campanhas/{campaign.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(campaign)
+        self.assertEqual(campaign.status, "Pausada")
+
+    def test_non_master_cannot_create_campaigns(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/campanhas")
+        self.assertEqual(response.status_code, 403)
+
+    def test_webhook_accepts_multisector_campaign_and_is_idempotent(self):
+        campaign = hunter.Campaign(
+            name="Clínicas", segment="Saúde",
+            offer="Agendamento online", status="Ativa",
+        )
+        hunter.db.session.add(campaign)
+        hunter.db.session.flush()
+        token = "test-source-token"
+        source = self.create_source("Formulário parceiro", token)
+        source.campaign_id = campaign.id
+        source.provider = "Parceiro autorizado"
+        hunter.db.session.commit()
+        payload = {
+            "external_lead_id": "partner-001",
+            "name": "Lead de Teste",
+            "phone": "11977776666",
+            "category": "Agendamento online",
+            "vertical": "Saúde",
+            "qualification_answers": {"necessidade": "Agenda digital"},
+            "consent_contact": True,
+            "consent_share": False,
+            "consent_text": "Autorizo contato para responder a esta solicitação.",
+        }
+        headers = {"Authorization": f"Bearer {token}"}
+        response = self.client.post("/api/v1/leads", json=payload, headers=headers)
+        self.assertEqual(response.status_code, 201)
+        lead = hunter.Lead.query.one()
+        self.assertEqual(lead.campaign_id, campaign.id)
+        self.assertEqual(lead.vertical, "Saúde")
+        self.assertEqual(lead.source_id, source.id)
+        self.assertGreater(lead.quality_score, 0)
+        duplicate = self.client.post("/api/v1/leads", json=payload, headers=headers)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(hunter.Lead.query.count(), 1)
+
 if __name__ == "__main__":
     unittest.main()
