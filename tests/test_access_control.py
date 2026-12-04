@@ -146,6 +146,15 @@ class AccessControlTests(unittest.TestCase):
         self.assertIn("Lead A atribuído".encode("utf-8"), response.data)
         self.assertIn(b"Lead B privado", response.data)
 
+    def test_navigation_links_are_real_for_every_profile(self):
+        for user in (self.master, self.admin_a, self.collab_a):
+            self.login_as(user)
+            response = self.client.get("/painel")
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn(b'href="#"', response.data)
+            for _label, endpoint in hunter.navigation_items(user):
+                self.assertIn(endpoint, hunter.app.view_functions)
+
     def test_admin_cannot_open_master_company_management(self):
         self.login_as(self.admin_a)
         response = self.client.get("/empresas")
