@@ -93,15 +93,10 @@ LEAD_STATUSES = [
 ]
 
 MODALITIES = [
-    "Veículo",
-    "Imobiliário",
+    "Financiamento de veículos",
+    "Financiamento imobiliário",
     "Empréstimo pessoal",
-    "Consignado",
-    "Empresarial",
-    "Portabilidade",
-    "Renegociação",
-    "Revisão de juros",
-    "Outros"
+    "Crédito consignado"
 ]
 
 # ------------------------------------------------------------
