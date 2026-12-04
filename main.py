@@ -2144,6 +2144,29 @@ def lead_detail(lead_id):
             return redirect(url_for("lead_detail", lead_id=lead.id))
 
         old_status = lead.status
+        old_assignee_id = lead.assigned_user_id
+
+        # Somente MASTER ou Administrador da Empresa pode atribuir
+        # oportunidades, e apenas a colaboradores ativos da mesma empresa.
+        if user.role in (ROLE_MASTER, ROLE_ADMIN) and lead.company_id:
+            raw_assignee = request.form.get("assigned_user_id", "").strip()
+
+            if raw_assignee:
+                assignee_id = safe_int(raw_assignee)
+                assignee = User.query.filter_by(
+                    id=assignee_id,
+                    company_id=lead.company_id,
+                    role=ROLE_COLLABORATOR,
+                    active=True
+                ).first()
+
+                if not assignee:
+                    abort(400, description="Colaborador inválido para esta empresa.")
+
+                lead.assigned_user_id = assignee.id
+            else:
+                lead.assigned_user_id = None
+
         lead.status = new_status
         lead.notes = notes
         lead.updated_at = utc_now()
@@ -2167,6 +2190,17 @@ def lead_detail(lead_id):
             company_id=lead.company_id,
             user_id=user.id
         )
+
+        if old_assignee_id != lead.assigned_user_id:
+            audit(
+                "LEAD_ATRIBUIDO",
+                "Responsável alterado: {} -> {}".format(
+                    old_assignee_id or "Sem atribuição",
+                    lead.assigned_user_id or "Sem atribuição"
+                ),
+                company_id=lead.company_id,
+                user_id=user.id
+            )
 
         db.session.commit()
         flash("Oportunidade atualizada.", "success")
@@ -2192,6 +2226,34 @@ def lead_detail(lead_id):
             channel=html.escape(item.channel or "-"),
             result=html.escape(item.result or "-"),
             notes=html.escape(item.notes or "-")
+        )
+
+    assignment_field = ""
+
+    if user.role in (ROLE_MASTER, ROLE_ADMIN) and lead.company_id:
+        collaborators = User.query.filter_by(
+            company_id=lead.company_id,
+            role=ROLE_COLLABORATOR,
+            active=True
+        ).order_by(User.name.asc()).all()
+
+        assignee_options = (
+            '<option value="">Sem responsável</option>'
+            + "".join(
+                '<option value="{}" {}>{}</option>'.format(
+                    item.id,
+                    "selected" if lead.assigned_user_id == item.id else "",
+                    html.escape(item.name)
+                )
+                for item in collaborators
+            )
+        )
+
+        assignment_field = (
+            '<label>Responsável pelo atendimento</label>'
+            '<select name="assigned_user_id">'
+            + assignee_options
+            + '</select>'
         )
 
     content = """
@@ -2238,6 +2300,8 @@ def lead_detail(lead_id):
         <label>Próximo acompanhamento</label>
         <input type="datetime-local" name="next_followup">
 
+        {assignment_field}
+
         <button class="btn btn-primary" style="margin-top:15px">
           Salvar atualização
         </button>
@@ -2269,6 +2333,7 @@ def lead_detail(lead_id):
         csrf=csrf_field(),
         notes=html.escape(lead.notes or ""),
         logs=log_rows,
+        assignment_field=assignment_field,
         status_options="".join(
             '<option value="{0}" {1}>{0}</option>'.format(
                 html.escape(s),
