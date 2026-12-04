@@ -3282,18 +3282,42 @@ def users():
     rows = ""
 
     for item in records:
+        can_toggle = (
+            item.id != user.id
+            and item.role != ROLE_MASTER
+            and (
+                user.role == ROLE_MASTER
+                or item.role == ROLE_COLLABORATOR
+            )
+        )
+        action_html = "-"
+        if can_toggle:
+            action_label = "Bloquear" if item.active else "Reativar"
+            action_html = """
+            <form method="post" action="{url}">
+              {csrf}
+              <button class="btn btn-light" type="submit">{label}</button>
+            </form>
+            """.format(
+                url=url_for("toggle_user", user_id=item.id),
+                csrf=csrf_field(),
+                label=action_label
+            )
+
         rows += """
         <tr>
           <td>{name}</td>
           <td>{email}</td>
           <td>{role}</td>
           <td>{active}</td>
+          <td>{action}</td>
         </tr>
         """.format(
             name=html.escape(item.name),
             email=html.escape(item.email),
             role=html.escape(item.role),
-            active="Ativo" if item.active else "Bloqueado"
+            active="Ativo" if item.active else "Bloqueado",
+            action=action_html
         )
 
     content = """
@@ -3303,7 +3327,7 @@ def users():
     <div class="panel table-wrap">
       <table>
         <thead>
-          <tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th></tr>
+          <tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Status</th><th>Ação</th></tr>
         </thead>
         <tbody>{rows}</tbody>
       </table>
@@ -3314,6 +3338,48 @@ def users():
     )
 
     return page("Gestão de usuários", content)
+
+
+@app.route("/usuarios/<int:user_id>/alternar", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def toggle_user(user_id):
+    actor = current_user()
+    target = db.session.get(User, user_id)
+
+    if not target:
+        abort(404)
+
+    if target.id == actor.id or target.role == ROLE_MASTER:
+        abort(403)
+
+    if actor.role == ROLE_ADMIN and (
+        target.company_id != actor.company_id
+        or target.role != ROLE_COLLABORATOR
+    ):
+        abort(403)
+
+    if actor.role == ROLE_MASTER and target.role not in (
+        ROLE_ADMIN, ROLE_COLLABORATOR
+    ):
+        abort(403)
+
+    target.active = not target.active
+    audit(
+        "USUARIO_BLOQUEADO" if not target.active else "USUARIO_REATIVADO",
+        target.email,
+        company_id=target.company_id,
+        user_id=actor.id
+    )
+    db.session.commit()
+
+    flash(
+        "Usuário {}.".format(
+            "bloqueado" if not target.active else "reativado"
+        ),
+        "success"
+    )
+    return redirect(url_for("users"))
 
 
 @app.route("/usuarios/novo", methods=["GET", "POST"])
