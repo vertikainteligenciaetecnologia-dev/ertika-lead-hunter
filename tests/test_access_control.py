@@ -959,5 +959,29 @@ class AccessControlTests(unittest.TestCase):
         with self.client.session_transaction() as sess:
             self.assertNotIn("uid", sess)
 
+
+    def test_public_form_deduplicates_without_changing_existing_consent(self):
+        page = self.client.get("/")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/captura",
+            data={
+                "_csrf_token": token,
+                "name": "Tentativa de duplicação",
+                "phone": "11999990001",
+                "modality": hunter.MODALITIES[0],
+                "consent_contact": "yes",
+                "consent_share": "yes",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            hunter.Lead.query.filter_by(phone="11999990001").count(),
+            1,
+        )
+        original = hunter.Lead.query.filter_by(phone="11999990001").one()
+        self.assertEqual(original.company_id, self.company_a.id)
+        self.assertFalse(original.consent_share)
+
 if __name__ == "__main__":
     unittest.main()
