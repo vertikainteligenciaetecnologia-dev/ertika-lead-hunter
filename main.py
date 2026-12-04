@@ -2527,7 +2527,8 @@ def import_leads():
                 )
 
                 if modality not in MODALITIES:
-                    modality = "Outros"
+                    invalid += 1
+                    continue
 
                 lead = Lead(
                     company_id=(
