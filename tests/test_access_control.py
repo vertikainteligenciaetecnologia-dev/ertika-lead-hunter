@@ -592,6 +592,75 @@ class AccessControlTests(unittest.TestCase):
         self.assertFalse(lead.consent_share)
         self.assertIsNone(lead.company_id)
 
+    def test_authenticated_lead_webhook_creates_and_deduplicates(self):
+        hunter.app.config["LEAD_CAPTURE_API_TOKEN"] = "test-integration-token"
+        headers = {"Authorization": "Bearer test-integration-token"}
+        payload = {
+            "name": "Lead de integração",
+            "phone": "11977776666",
+            "email": "integracao@test.local",
+            "modality": hunter.MODALITIES[0],
+            "state": "SP",
+            "city": "São Paulo",
+            "source": "Campanha autorizada",
+            "consent_contact": True,
+            "consent_share": False,
+            "consent_text": "Autorizo contato sobre minha solicitação.",
+        }
+        response = self.client.post(
+            "/api/v1/leads",
+            json=payload,
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 201)
+        body = response.get_json()
+        self.assertEqual(body["status"], "created")
+        self.assertFalse(body["distributed"])
+        lead = hunter.Lead.query.filter_by(phone="11977776666").one()
+        self.assertTrue(lead.consent_contact)
+        self.assertFalse(lead.consent_share)
+        self.assertIsNone(lead.company_id)
+
+        duplicate = self.client.post(
+            "/api/v1/leads",
+            json=payload,
+            headers=headers,
+        )
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.get_json()["status"], "duplicate")
+        self.assertEqual(
+            hunter.Lead.query.filter_by(phone="11977776666").count(),
+            1,
+        )
+
+    def test_lead_webhook_rejects_missing_consent_or_bad_token(self):
+        hunter.app.config["LEAD_CAPTURE_API_TOKEN"] = "test-integration-token"
+        payload = {
+            "name": "Lead sem autorização",
+            "phone": "11966665555",
+            "modality": hunter.MODALITIES[0],
+            "source": "Integração teste",
+            "consent_contact": True,
+            "consent_text": "Autorizo contato.",
+        }
+        unauthorized = self.client.post(
+            "/api/v1/leads",
+            json=payload,
+            headers={"Authorization": "Bearer token-errado"},
+        )
+        self.assertEqual(unauthorized.status_code, 401)
+
+        missing_share = self.client.post(
+            "/api/v1/leads",
+            json=payload,
+            headers={"Authorization": "Bearer test-integration-token"},
+        )
+        self.assertEqual(missing_share.status_code, 400)
+        self.assertEqual(
+            hunter.Lead.query.filter_by(phone="11966665555").count(),
+            0,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
