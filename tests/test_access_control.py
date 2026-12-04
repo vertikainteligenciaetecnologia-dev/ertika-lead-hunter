@@ -3,6 +3,7 @@ import io
 import os
 import re
 import unittest
+from unittest.mock import patch
 from openpyxl import load_workbook
 
 # The test process always uses an isolated in-memory database.
@@ -939,7 +940,7 @@ class AccessControlTests(unittest.TestCase):
 
 
     def test_login_handles_database_query_failure_without_creating_session(self):
-        with unittest.mock.patch.object(
+        with patch.object(
             hunter.User.query,
             "filter_by",
             side_effect=hunter.SQLAlchemyError("database unavailable"),
