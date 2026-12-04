@@ -847,6 +847,66 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(lead.company_id, self.company_a.id)
         self.assertEqual(hunter.RoutingLog.query.count(), 1)
 
+    def test_auto_distribution_respects_company_lead_limit(self):
+        self.create_source("Fonte limitada", "limit-token")
+        self.company_b.lead_limit = 1
+        rule = hunter.RoutingRule(
+            name="Destino lotado",
+            modality=hunter.MODALITIES[0],
+            company_id=self.company_b.id,
+            active=True,
+            priority=1,
+        )
+        hunter.db.session.add(rule)
+        hunter.db.session.commit()
+        response = self.client.post(
+            "/api/v1/leads",
+            json={
+                "name": "Lead sem vaga",
+                "phone": "11900001111",
+                "modality": hunter.MODALITIES[0],
+                "consent_contact": True,
+                "consent_share": True,
+                "consent_text": "Autorizo contato.",
+                "consent_share_text": "Autorizo compartilhar com parceiro.",
+            },
+            headers={"Authorization": "Bearer limit-token"},
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.get_json()["distributed"])
+        lead = hunter.Lead.query.filter_by(phone="11900001111").one()
+        self.assertIsNone(lead.company_id)
+
+    def test_zero_company_lead_limit_means_unlimited(self):
+        self.create_source("Fonte sem limite", "unlimited-token")
+        self.company_a.lead_limit = 0
+        rule = hunter.RoutingRule(
+            name="Destino sem limite",
+            modality=hunter.MODALITIES[0],
+            company_id=self.company_a.id,
+            active=True,
+            priority=1,
+        )
+        hunter.db.session.add(rule)
+        hunter.db.session.commit()
+        response = self.client.post(
+            "/api/v1/leads",
+            json={
+                "name": "Lead sem limite",
+                "phone": "11899990000",
+                "modality": hunter.MODALITIES[0],
+                "consent_contact": True,
+                "consent_share": True,
+                "consent_text": "Autorizo contato.",
+                "consent_share_text": "Autorizo compartilhar com parceiro.",
+            },
+            headers={"Authorization": "Bearer unlimited-token"},
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.get_json()["distributed"])
+        lead = hunter.Lead.query.filter_by(phone="11899990000").one()
+        self.assertEqual(lead.company_id, self.company_a.id)
+
     def test_public_form_auto_distributes_when_share_is_authorized(self):
         rule = hunter.RoutingRule(
             name="Consignado para Empresa A",
