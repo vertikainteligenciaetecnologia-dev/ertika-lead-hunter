@@ -1044,10 +1044,8 @@ def navigation_items(user):
 
 
 def nav_link(label, endpoint):
-    try:
-        href = url_for(endpoint)
-    except Exception:
-        href = "#"
+    # Não mascarar rotas inexistentes com links "#" sem ação.
+    href = url_for(endpoint)
 
     return (
         '<a class="side-link" href="'
