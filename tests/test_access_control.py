@@ -118,7 +118,7 @@ class AccessControlTests(unittest.TestCase):
         self.login_as(self.collab_a)
         response = self.client.get("/leads")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Lead A atribuido", response.data)
+        self.assertIn("Lead A atribuído".encode("utf-8"), response.data)
         self.assertNotIn("Lead A sem responsável".encode("utf-8"), response.data)
         self.assertNotIn(b"Lead B privado", response.data)
 
@@ -126,7 +126,7 @@ class AccessControlTests(unittest.TestCase):
         self.login_as(self.master)
         response = self.client.get("/leads")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Lead A atribuido", response.data)
+        self.assertIn("Lead A atribuído".encode("utf-8"), response.data)
         self.assertIn(b"Lead B privado", response.data)
 
     def test_admin_cannot_open_master_company_management(self):
