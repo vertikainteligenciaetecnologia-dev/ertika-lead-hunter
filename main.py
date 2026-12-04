@@ -213,6 +213,14 @@ def login_required(function):
             flash("Faça login para continuar.", "warning")
             return redirect(url_for("login"))
 
+        # Usuários com senha provisória só podem acessar a troca de senha
+        # ou encerrar a sessão antes de continuar usando o sistema.
+        if (
+            user.must_change_password
+            and request.endpoint not in ("change_password", "logout")
+        ):
+            return redirect(url_for("change_password"))
+
         return function(*args, **kwargs)
 
     return wrapper
@@ -1653,7 +1661,16 @@ def reset_password(token):
 
             user.set_password(password)
             user.must_change_password = False
-            valid_reset.used_at = utc_now()
+
+            # Invalida todos os links de recuperação pendentes desta conta,
+            # evitando que um link antigo volte a redefinir a senha depois.
+            PasswordReset.query.filter_by(
+                user_id=user.id,
+                used_at=None
+            ).update(
+                {"used_at": utc_now()},
+                synchronize_session=False
+            )
 
             audit(
                 "SENHA_RECUPERADA",
