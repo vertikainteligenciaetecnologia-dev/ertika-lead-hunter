@@ -1394,18 +1394,15 @@ def api_capture_lead():
     if consent_share:
         consent_text += "\nCompartilhamento: " + share_consent_text
 
-    duplicate = Lead.query.filter_by(
-        phone=phone,
-        company_id=None
-    ).first()
+    # Deduplicação global para evitar que uma mesma pessoa seja
+    # encaminhada novamente por outra fonte. Não revela dados ou IDs
+    # pertencentes a empresas parceiras.
+    duplicate = Lead.query.filter_by(phone=phone).first()
 
     if duplicate:
         source.last_received_at = utc_now()
         db.session.commit()
-        return jsonify({
-            "status": "duplicate",
-            "lead_id": duplicate.id
-        }), 200
+        return jsonify({"status": "duplicate"}), 200
 
     lead = Lead(
         company_id=None,
