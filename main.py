@@ -221,6 +221,22 @@ def login_required(function):
             flash("Faça login para continuar.", "warning")
             return redirect(url_for("login"))
 
+        # Empresa bloqueada suspende o acesso de seus administradores
+        # e colaboradores, inclusive em sessões já abertas.
+        if user.role != ROLE_MASTER:
+            company = (
+                db.session.get(Company, user.company_id)
+                if user.company_id else None
+            )
+            if not company or not company.active:
+                session.clear()
+                flash(
+                    "A empresa vinculada está bloqueada ou indisponível. "
+                    "Entre em contato com o administrador.",
+                    "warning"
+                )
+                return redirect(url_for("login"))
+
         # Usuários com senha provisória só podem acessar a troca de senha
         # ou encerrar a sessão antes de continuar usando o sistema.
         if (
@@ -1394,12 +1410,25 @@ def login():
 
         user = User.query.filter_by(email=email).first()
 
+        company_allowed = True
+        if user and user.role != ROLE_MASTER:
+            company = (
+                db.session.get(Company, user.company_id)
+                if user.company_id else None
+            )
+            company_allowed = bool(company and company.active)
+
         if (
             not user
             or not user.active
+            or not company_allowed
             or not user.verify_password(password)
         ):
-            flash("E-mail ou senha inválidos, ou acesso bloqueado.", "error")
+            flash(
+                "E-mail ou senha inválidos, ou acesso bloqueado. "
+                "Verifique também o status da empresa.",
+                "error"
+            )
         elif selected_role and selected_role != user.role:
             flash("O perfil selecionado não corresponde a este acesso.", "error")
         else:
