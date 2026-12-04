@@ -4424,6 +4424,7 @@ def public_campaign_capture(campaign_id):
         {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
       {% endwith %}
       <form method="post">
+        {{ csrf|safe }}
         <label>Nome completo *</label><input name="name" maxlength="180" required>
         <div class="grid"><div><label>Telefone com DDD *</label><input name="phone" required maxlength="30"></div>
         <div><label>E-mail</label><input name="email" type="email" maxlength="180"></div></div>
@@ -4437,7 +4438,7 @@ def public_campaign_capture(campaign_id):
         <button class="btn btn-primary" type="submit">Enviar solicitação</button>
       </form>
     </div></main></body></html>
-    """, campaign=campaign, style=STYLE)
+    """, campaign=campaign, style=STYLE, csrf=csrf_field())
 
 
 @app.route("/campanhas/<int:campaign_id>/alternar", methods=["POST"])
