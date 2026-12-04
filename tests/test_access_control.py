@@ -52,10 +52,6 @@ class AccessControlTests(unittest.TestCase):
             "collab-a@test.local", hunter.ROLE_COLLABORATOR,
             self.company_a.id
         )
-        self.collab_b = self.make_user(
-            "collab-b@test.local", hunter.ROLE_COLLABORATOR,
-            self.company_b.id
-        )
 
         self.lead_a_assigned = hunter.Lead(
             company_id=self.company_a.id,
@@ -944,6 +940,8 @@ class AccessControlTests(unittest.TestCase):
 
 
     def test_login_handles_database_query_failure_without_creating_session(self):
+        with self.client.session_transaction() as sess:
+            sess.clear()
         login_page = self.client.get("/login")
         token = self.csrf_from(login_page)
         with patch.object(
@@ -1017,6 +1015,11 @@ class AccessControlTests(unittest.TestCase):
         )
 
     def test_admin_can_manage_only_own_company_collaborators(self):
+        self.collab_b = self.make_user(
+            "collab-b@test.local", hunter.ROLE_COLLABORATOR,
+            self.company_b.id
+        )
+        hunter.db.session.commit()
         self.login_as(self.admin_a)
         page = self.client.get("/usuarios")
         token = self.csrf_from(page)
