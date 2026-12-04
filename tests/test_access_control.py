@@ -746,6 +746,40 @@ class AccessControlTests(unittest.TestCase):
             0,
         )
 
+    def test_webhook_requires_separate_sharing_consent_text(self):
+        self.create_source("Parceiro LGPD", "lgpd-token")
+        headers = {"Authorization": "Bearer lgpd-token"}
+        payload = {
+            "name": "Lead com compartilhamento",
+            "phone": "11944443333",
+            "modality": hunter.MODALITIES[0],
+            "source": "Ignorada pelo servidor",
+            "consent_contact": True,
+            "consent_share": True,
+            "consent_text": "Autorizo contato sobre meu pedido.",
+        }
+        invalid = self.client.post(
+            "/api/v1/leads",
+            json=payload,
+            headers=headers,
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+        payload["consent_share_text"] = (
+            "Autorizo compartilhar meus dados com parceiros para esta análise."
+        )
+        valid = self.client.post(
+            "/api/v1/leads",
+            json=payload,
+            headers=headers,
+        )
+        self.assertEqual(valid.status_code, 201)
+        lead = hunter.Lead.query.filter_by(phone="11944443333").one()
+        self.assertTrue(lead.consent_share)
+        self.assertIn("Autorizo contato", lead.consent_text)
+        self.assertIn("Autorizo compartilhar", lead.consent_text)
+        self.assertEqual(lead.source, "Parceiro LGPD")
+
 
 if __name__ == "__main__":
     unittest.main()
