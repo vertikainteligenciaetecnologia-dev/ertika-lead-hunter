@@ -111,7 +111,7 @@ class AccessControlTests(unittest.TestCase):
         self.login_as(self.admin_a)
         response = self.client.get("/leads")
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Lead A atribuido", response.data)
+        self.assertIn("Lead A atribuído".encode("utf-8"), response.data)
         self.assertNotIn(b"Lead B privado", response.data)
 
     def test_collaborator_sees_only_assigned_leads(self):
@@ -119,7 +119,7 @@ class AccessControlTests(unittest.TestCase):
         response = self.client.get("/leads")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Lead A atribuido", response.data)
-        self.assertNotIn(b"Lead A sem responsavel", response.data)
+        self.assertNotIn("Lead A sem responsável".encode("utf-8"), response.data)
         self.assertNotIn(b"Lead B privado", response.data)
 
     def test_master_can_see_all_companies_leads(self):
@@ -145,7 +145,7 @@ class AccessControlTests(unittest.TestCase):
         self.login_as(self.admin_a)
         response = self.client.get("/leads")
         self.assertEqual(response.status_code, 302)
-        self.assertIn("/trocar-senha", response.headers.get("Location", ""))
+        self.assertIn("/minha-senha", response.headers.get("Location", ""))
 
     def test_calculator_is_available_to_company_collaborator(self):
         self.login_as(self.collab_a)
