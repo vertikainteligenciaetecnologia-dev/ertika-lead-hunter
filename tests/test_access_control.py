@@ -604,7 +604,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertIsNone(lead.company_id)
 
     def test_authenticated_lead_webhook_creates_and_deduplicates(self):
-        self.create_source("Campanha autorizada", "test-integration-token")
+        source = self.create_source("Campanha autorizada", "test-integration-token")
         headers = {"Authorization": "Bearer test-integration-token"}
         payload = {
             "name": "Lead de integração",
@@ -631,6 +631,8 @@ class AccessControlTests(unittest.TestCase):
         self.assertTrue(lead.consent_contact)
         self.assertFalse(lead.consent_share)
         self.assertIsNone(lead.company_id)
+        hunter.db.session.refresh(source)
+        self.assertIsNotNone(source.last_received_at)
 
         duplicate = self.client.post(
             "/api/v1/leads",
@@ -710,6 +712,19 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         hunter.db.session.refresh(source)
         self.assertFalse(source.active)
+        rejected = self.client.post(
+            "/api/v1/leads",
+            json={
+                "name": "Lead de fonte desligada",
+                "phone": "11933332222",
+                "modality": hunter.MODALITIES[0],
+                "consent_contact": True,
+                "consent_share": False,
+                "consent_text": "Autorizo contato.",
+            },
+            headers={"Authorization": "Bearer toggle-token"},
+        )
+        self.assertEqual(rejected.status_code, 401)
 
         page = self.client.get("/integracoes")
         token = self.csrf_from(page)
