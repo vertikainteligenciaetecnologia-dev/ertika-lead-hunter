@@ -1547,15 +1547,25 @@ def login():
         password = request.form.get("password", "")
         selected_role = clean_text(request.form.get("role"), 40)
 
-        user = User.query.filter_by(email=email).first()
+        try:
+            user = User.query.filter_by(email=email).first()
 
-        company_allowed = True
-        if user and user.role != ROLE_MASTER:
-            company = (
-                db.session.get(Company, user.company_id)
-                if user.company_id else None
+            company_allowed = True
+            if user and user.role != ROLE_MASTER:
+                company = (
+                    db.session.get(Company, user.company_id)
+                    if user.company_id else None
+                )
+                company_allowed = bool(company and company.active)
+        except SQLAlchemyError:
+            db.session.rollback()
+            logger.exception("Falha ao consultar usuário durante o login.")
+            flash(
+                "O sistema não conseguiu acessar os dados de login. "
+                "Tente novamente em instantes.",
+                "error"
             )
-            company_allowed = bool(company and company.active)
+            return redirect(url_for("login"))
 
         if (
             not user
