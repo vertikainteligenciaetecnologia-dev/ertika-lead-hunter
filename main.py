@@ -560,6 +560,10 @@ def csrf_field():
 
 @app.before_request
 def protect_post_requests():
+    # O webhook de integração usa autenticação Bearer própria.
+    if request.endpoint == "api_capture_lead":
+        return
+
     if request.method == "POST":
         sent = request.form.get("_csrf_token", "")
         expected = session.get("_csrf_token", "")
