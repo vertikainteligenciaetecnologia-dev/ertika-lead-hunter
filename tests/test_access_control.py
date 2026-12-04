@@ -52,6 +52,10 @@ class AccessControlTests(unittest.TestCase):
             "collab-a@test.local", hunter.ROLE_COLLABORATOR,
             self.company_a.id
         )
+        self.collab_b = self.make_user(
+            "collab-b@test.local", hunter.ROLE_COLLABORATOR,
+            self.company_b.id
+        )
 
         self.lead_a_assigned = hunter.Lead(
             company_id=self.company_a.id,
@@ -985,6 +989,70 @@ class AccessControlTests(unittest.TestCase):
         original = hunter.Lead.query.filter_by(phone="11999990001").one()
         self.assertEqual(original.company_id, self.company_a.id)
         self.assertFalse(original.consent_share)
+
+
+    def test_master_can_block_and_reactivate_collaborator(self):
+        self.login_as(self.master)
+        page = self.client.get("/usuarios")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/usuarios/{self.collab_a.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(
+            hunter.db.session.get(hunter.User, self.collab_a.id).active
+        )
+
+        self.login_as(self.master)
+        page = self.client.get("/usuarios")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/usuarios/{self.collab_a.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            hunter.db.session.get(hunter.User, self.collab_a.id).active
+        )
+
+    def test_admin_can_manage_only_own_company_collaborators(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/usuarios")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/usuarios/{self.collab_a.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(
+            hunter.db.session.get(hunter.User, self.collab_a.id).active
+        )
+
+        self.login_as(self.admin_a)
+        page = self.client.get("/usuarios")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/usuarios/{self.collab_b.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(
+            hunter.db.session.get(hunter.User, self.collab_b.id).active
+        )
+
+    def test_user_cannot_block_own_account(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/usuarios")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/usuarios/{self.admin_a.id}/alternar",
+            data={"_csrf_token": token},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(
+            hunter.db.session.get(hunter.User, self.admin_a.id).active
+        )
 
 if __name__ == "__main__":
     unittest.main()
