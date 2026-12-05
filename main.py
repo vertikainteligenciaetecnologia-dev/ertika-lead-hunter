@@ -1154,6 +1154,7 @@ def navigation_items(user):
     items = [
         ("Painel", "dashboard"),
         ("Leads", "leads"),
+        ("Agenda de retornos", "followup_agenda"),
         ("Calculadora", "basic_calculator"),
         ("Calculadora de redução de juros", "interest_calculator"),
         ("Pesquisa global", "global_search"),
@@ -1235,6 +1236,13 @@ def page(title, content, user=None):
 
     company = current_company()
     company_name = (company.trade_name or company.name) if company else "Gestão global"
+    admin_contact = ""
+    if user.role == ROLE_COLLABORATOR and company:
+        admin_phone = normalize_phone(company.phone or "")
+        if admin_phone:
+            admin_contact = "https://wa.me/" + admin_phone
+        elif company.email:
+            admin_contact = "mailto:" + company.email
 
     top = """
     <header class="topbar">
@@ -1246,6 +1254,7 @@ def page(title, content, user=None):
         </div>
       </div>
       <div class="top-actions">
+        {% if admin_contact %}<a class="btn btn-light" href="{{ admin_contact }}" target="_blank" rel="noopener">Falar com minha administração</a>{% endif %}
         <button type="button" class="btn btn-light" onclick="history.back()" aria-label="Voltar">← Voltar</button>
         <button type="button" class="btn btn-light" onclick="history.forward()" aria-label="Avançar">Avançar →</button>
         <a href="{{ url_for('dashboard') }}">Início</a>
@@ -1314,7 +1323,11 @@ def page(title, content, user=None):
         style=STYLE,
         shell=render_template_string(
             shell,
-            top=render_template_string(top, company_name=html.escape(company_name)),
+            top=render_template_string(
+                top,
+                company_name=html.escape(company_name),
+                admin_contact=html.escape(admin_contact, quote=True)
+            ),
             nav=nav,
             company_name=html.escape(company_name),
             role_name=role_names.get(user.role, "USUÁRIO"),
@@ -2794,7 +2807,18 @@ def lead_detail(lead_id):
         </select>
 
         <label>Resultado do contato</label>
-        <input name="result" maxlength="120">
+        <select name="result">
+          <option value="">Selecione</option>
+          <option>Atendeu</option>
+          <option>Não atendeu</option>
+          <option>Ocupado</option>
+          <option>Número inválido</option>
+          <option>Retorno agendado</option>
+          <option>Conseguiu contato no WhatsApp</option>
+          <option>Não conseguiu contato no WhatsApp</option>
+          <option>Solicitou proposta</option>
+          <option>Sem interesse</option>
+        </select>
 
         <label>Observação deste contato</label>
         <textarea name="contact_notes"></textarea>
@@ -5337,6 +5361,52 @@ def interest_calculator():
     </script>
     """
     return page("Calculadora de redução de juros", content)
+
+
+@app.route("/agenda-retornos")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
+def followup_agenda():
+    actor = current_user()
+    query = ContactLog.query.join(Lead, ContactLog.lead_id == Lead.id)
+    if actor.role != ROLE_MASTER:
+        query = query.filter(Lead.company_id == actor.company_id)
+    if actor.role == ROLE_COLLABORATOR:
+        query = query.filter(Lead.assigned_user_id == actor.id)
+    records = query.filter(ContactLog.next_followup.isnot(None)).order_by(
+        ContactLog.next_followup.asc()
+    ).limit(300).all()
+    rows = ""
+    for item in records:
+        lead = item.lead
+        rows += """
+        <tr>
+          <td>{date}</td><td>{lead}</td><td>{phone}</td>
+          <td>{channel}</td><td>{result}</td><td><a href="{url}">Abrir lead</a></td>
+        </tr>
+        """.format(
+            date=item.next_followup.strftime("%d/%m/%Y %H:%M"),
+            lead=html.escape(lead.name),
+            phone=html.escape(lead.phone or "-"),
+            channel=html.escape(item.channel or "-"),
+            result=html.escape(item.result or "-"),
+            url=url_for("lead_detail", lead_id=lead.id)
+        )
+    content = """
+    <div class="panel">
+      <h3>Agenda de retornos</h3>
+      <p class="muted">Acompanhamentos registrados nos atendimentos. Cada pessoa visualiza somente os leads dentro das próprias permissões.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Data e hora</th><th>Lead</th><th>Telefone</th><th>Canal</th><th>Último resultado</th><th></th></tr></thead>
+        <tbody>{rows}</tbody>
+      </table></div>
+      {empty}
+    </div>
+    """.format(
+        rows=rows,
+        empty="<p class='muted'>Nenhum retorno agendado.</p>" if not records else ""
+    )
+    return page("Agenda de retornos", content, actor)
 
 
 @app.route("/calculadora")
