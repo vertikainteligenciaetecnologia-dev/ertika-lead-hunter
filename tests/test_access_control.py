@@ -169,6 +169,22 @@ class AccessControlTests(unittest.TestCase):
             for _label, endpoint in hunter.navigation_items(user):
                 self.assertIn(endpoint, hunter.app.view_functions)
 
+    def test_master_can_open_google_places_capture_console(self):
+        self.login_as(self.master)
+        response = self.client.get("/captacao-inteligente")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Google Places".encode("utf-8"), response.data)
+
+    def test_admin_cannot_open_google_places_capture_console(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/captacao-inteligente")
+        self.assertEqual(response.status_code, 403)
+
+    def test_collaborator_cannot_open_google_places_capture_console(self):
+        self.login_as(self.collab_a)
+        response = self.client.get("/captacao-inteligente")
+        self.assertEqual(response.status_code, 403)
+
     def test_admin_cannot_open_master_company_management(self):
         self.login_as(self.admin_a)
         response = self.client.get("/empresas")
