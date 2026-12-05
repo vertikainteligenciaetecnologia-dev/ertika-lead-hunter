@@ -7450,7 +7450,7 @@ register_capture_module(
 )
 
 from team_operations import register_team_operations
-register_team_operations(
+TEAM_MODELS = register_team_operations(
     app, db, User, Lead, ContactLog, Company, current_user, current_company,
     roles_required, login_required, page, csrf_field, clean_text,
     normalize_phone, utc_now, audit, safe_int, parse_date, format_money,
