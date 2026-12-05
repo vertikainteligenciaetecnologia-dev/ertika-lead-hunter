@@ -3372,6 +3372,8 @@ def company_detail(company_id):
         company.phone = clean_text(request.form.get("phone"), 40)
         company.address = clean_text(request.form.get("address"), 300)
         company.trade_name = clean_text(request.form.get("trade_name"), 180)
+        company.registration_status = clean_text(request.form.get("registration_status"), 80)
+        company.main_activity = clean_text(request.form.get("main_activity"), 300)
         company.plan_name = clean_text(request.form.get("plan_name"), 100)
         company.monthly_fee = new_monthly_fee
         company.lead_limit = new_lead_limit
@@ -3432,7 +3434,12 @@ def company_detail(company_id):
               <h3>Editar empresa</h3>
               <form method="post">
                 {csrf}
-                <label>Nome</label><input name="name" value="{name}">
+                <label>Razão social</label><input name="name" value="{name}">
+                <label>Nome fantasia / marca do portal</label><input name="trade_name" value="{trade_name}">
+                <label>CNPJ ou documento</label><input value="{document}" readonly>
+                <label>Situação cadastral</label><input name="registration_status" value="{registration_status}">
+                <label>Atividade principal</label><input name="main_activity" value="{main_activity}">
+                <label>Endereço</label><input name="address" value="{address}">
                 <label>E-mail</label><input name="email" value="{email}">
                 <label>Telefone</label><input name="phone" value="{phone}">
                 <label>Plano</label><input name="plan_name" value="{plan}">
@@ -3450,6 +3457,11 @@ def company_detail(company_id):
             """.format(
                 csrf=csrf_field(),
                 name=html.escape(company.name, quote=True),
+                trade_name=html.escape(company.trade_name or "", quote=True),
+                document=html.escape(company.document or "", quote=True),
+                registration_status=html.escape(company.registration_status or "", quote=True),
+                main_activity=html.escape(company.main_activity or "", quote=True),
+                address=html.escape(company.address or "", quote=True),
                 email=html.escape(company.email or "", quote=True),
                 phone=html.escape(company.phone or "", quote=True),
                 plan=html.escape(company.plan_name or "", quote=True),
