@@ -1304,9 +1304,6 @@ def page(title, content, user=None):
         ROLE_COLLABORATOR: "COLABORADOR"
     }
 
-    active_campaigns = Campaign.query.filter_by(status="Ativa").order_by(
-        Campaign.created_at.desc()
-    ).limit(50).all()
     return render_template_string(
         """
         <!doctype html>
@@ -1346,6 +1343,9 @@ def page(title, content, user=None):
 
 @app.route("/")
 def landing():
+    active_campaigns = Campaign.query.filter_by(status="Ativa").order_by(
+        Campaign.created_at.desc()
+    ).limit(50).all()
     return render_template_string(
         """
         <!doctype html>
