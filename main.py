@@ -4782,7 +4782,7 @@ def campaigns():
 @app.route("/campanha/<int:campaign_id>/interesse", methods=["GET", "POST"])
 def public_campaign_capture(campaign_id):
     campaign = db.session.get(Campaign, campaign_id)
-    if not campaign or campaign.status != "Ativa":
+    if not campaign or campaign.status not in ("Ativa", "Em andamento"):
         return "Esta campanha não está recebendo solicitações no momento.", 404
 
     finance_terms = ("juros", "financiamento", "empréstimo", "emprestimo", "consignado", "crédito", "credito")
