@@ -6019,6 +6019,12 @@ def create_contract_v2():
         if not client_name:
             flash("Informe a razão social ou nome da empresa contratante.", "warning")
             return redirect(url_for("create_contract"))
+        if not client_document or not provider_document:
+            flash("Preencha o CNPJ/CPF da empresa contratante e da pessoa jurídica que assinará pela Vértika antes de gerar o link.", "warning")
+            return redirect(url_for("create_contract"))
+        if partner_name and not partner_document:
+            flash("Se incluir uma segunda empresa signatária, informe também o CNPJ/CPF dela.", "warning")
+            return redirect(url_for("create_contract"))
 
         amount = money_value(request.form.get("amount"))
         start_date = parse_date(request.form.get("start_date"))
@@ -6170,7 +6176,7 @@ def create_contract_v2():
         <div class="grid"><div><label>E-mail para envio</label><input id="contract-client-email" type="email" name="client_email"></div><div><label>Telefone / WhatsApp</label><input id="contract-client-phone" name="client_phone" maxlength="40"></div></div>
         <h3>Contratada — Vértika</h3>
         <label>Nome empresarial / marca *</label><input name="provider_name" value="Vértika Inteligência & Tecnologia" maxlength="180">
-        <label>CNPJ/CPF (preencher com a pessoa jurídica signatária)</label><input name="provider_document" maxlength="30">
+        <label>CNPJ/CPF da pessoa jurídica signatária *</label><input name="provider_document" maxlength="30" required>
         <label>Endereço</label><input name="provider_address" maxlength="300">
         <h3>Segunda empresa signatária (opcional)</h3>
         <p class="muted">Use somente se a segunda empresa for efetivamente parte do contrato. Nome comercial isolado não substitui razão social e CNPJ.</p>
