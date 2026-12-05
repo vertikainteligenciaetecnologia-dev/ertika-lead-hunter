@@ -518,6 +518,52 @@ class Invoice(db.Model):
     created_at = db.Column(db.DateTime, default=utc_now)
 
 
+class PricingPlan(db.Model):
+    __tablename__ = "pricing_plans"
+
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(40), unique=True, nullable=False)
+    name = db.Column(db.String(100), nullable=False)
+    description = db.Column(db.String(500))
+    monthly_price = db.Column(db.Float, nullable=False, default=0)
+    included_leads = db.Column(db.Integer, nullable=False, default=0)
+    extra_lead_price = db.Column(db.Float, nullable=False, default=0)
+    max_users = db.Column(db.Integer, nullable=False, default=1)
+    max_campaigns = db.Column(db.Integer, nullable=False, default=1)
+    features_json = db.Column(db.Text, default="[]")
+    active = db.Column(db.Boolean, default=True)
+    sort_order = db.Column(db.Integer, default=10)
+    created_at = db.Column(db.DateTime, default=utc_now)
+    updated_at = db.Column(db.DateTime, default=utc_now, onupdate=utc_now)
+
+
+class SubscriptionOrder(db.Model):
+    __tablename__ = "subscription_orders"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=False)
+    plan_id = db.Column(db.Integer, db.ForeignKey("pricing_plans.id"), nullable=False)
+    provider = db.Column(db.String(30), default="ASAAS")
+    external_reference = db.Column(db.String(120), unique=True, nullable=False)
+    checkout_id = db.Column(db.String(100), unique=True)
+    checkout_url = db.Column(db.String(500))
+    amount = db.Column(db.Float, nullable=False)
+    status = db.Column(db.String(40), default="PENDING")
+    created_at = db.Column(db.DateTime, default=utc_now)
+    paid_at = db.Column(db.DateTime)
+    updated_at = db.Column(db.DateTime, default=utc_now, onupdate=utc_now)
+
+
+class BillingWebhookEvent(db.Model):
+    __tablename__ = "billing_webhook_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    provider_event_id = db.Column(db.String(120), unique=True, nullable=False)
+    event_type = db.Column(db.String(100))
+    payload_hash = db.Column(db.String(64))
+    processed_at = db.Column(db.DateTime, default=utc_now)
+
+
 class AuditLog(db.Model):
     __tablename__ = "audit_logs"
 
@@ -1107,7 +1153,8 @@ def navigation_items(user):
         ("Leads", "leads"),
         ("Calculadora de redução de juros", "interest_calculator"),
         ("Pesquisa global", "global_search"),
-        ("Central de Ajuda", "help_center")
+        ("Central de Ajuda", "help_center"),
+        ("Planos e upgrade", "pricing_plans")
     ]
 
     if user.role == ROLE_MASTER:
@@ -1119,7 +1166,8 @@ def navigation_items(user):
             ("Distribuição", "routing"),
             ("Campanhas", "campaigns"),
             ("Integrações", "integrations"),
-            ("Auditoria", "audit_page")
+            ("Auditoria", "audit_page"),
+            ("Editar planos", "manage_pricing_plans")
         ]
 
     elif user.role == ROLE_ADMIN:
