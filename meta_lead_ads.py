@@ -81,19 +81,19 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
             if (profile.get("kind") == "VH_INTENT_CAPTURE"
                     and profile.get("provider") == "Meta Lead Ads"
                     and str(config.get("meta_form_id") or "") == str(form_id)):
-                return campaign, config
-        return None, None
+                return campaign, profile, config
+        return None, None, None
 
     def ingest(lead_id, page_id=None):
         remote = fetch_meta_lead(lead_id)
         form_id = remote.get("form_id")
-        campaign, profile = find_campaign(form_id)
+        campaign, campaign_profile, config = find_campaign(form_id)
         if not campaign:
             app.logger.warning("Meta lead ignored: no campaign mapped for form %s", form_id)
             return "unmapped"
         fields = field_map(remote.get("field_data"))
-        consent_field = str(profile.get("meta_consent_field") or "").lower()
-        consent_text = clean_text(profile.get("meta_consent_text"), 1500)
+        consent_field = str(config.get("meta_consent_field") or "").lower()
+        consent_text = clean_text(config.get("meta_consent_text"), 1500)
         if not consent_field or not consent_text or not affirmative(fields.get(consent_field)):
             app.logger.warning("Meta lead ignored: explicit contact consent absent (form %s)", form_id)
             return "no_consent"
@@ -112,7 +112,7 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         if not name or (len(phone) < 10 and not email):
             return "invalid"
 
-        share_field = str(profile.get("meta_share_field") or "").lower()
+        share_field = str(config.get("meta_share_field") or "").lower()
         share_consent = bool(share_field and affirmative(fields.get(share_field)))
         data = {
             "provider": "Meta Lead Ads",
@@ -148,8 +148,8 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         )
         db.session.add(lead)
         db.session.flush()
-        profile["captured_count"] = int(profile.get("captured_count", 0)) + 1
-        campaign.target_profile = json.dumps(profile, ensure_ascii=False)
+        campaign_profile["captured_count"] = int(campaign_profile.get("captured_count", 0)) + 1
+        campaign.target_profile = json.dumps(campaign_profile, ensure_ascii=False)
         campaign.updated_at = utc_now()
         audit("LEAD_META_RECEBIDO", "Formulário {} / lead {}".format(form_id, external_id),
               company_id=campaign.company_id)
@@ -165,6 +165,7 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         profile = read_profile(campaign)
         if profile.get("kind") != "VH_INTENT_CAPTURE" or profile.get("provider") != "Meta Lead Ads":
             abort(404)
+        config = read_config(campaign)
         if request.method == "POST":
             config["meta_form_id"] = clean_text(request.form.get("form_id"), 100)
             config["meta_consent_field"] = clean_text(request.form.get("consent_field"), 100).lower()
@@ -175,7 +176,7 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
             else:
                 campaign.qualification_questions = json.dumps(config, ensure_ascii=False)
                 campaign.updated_at = utc_now()
-                audit("META_FORM_CONFIGURADO", "Formulário {}".format(profile["meta_form_id"]),
+                audit("META_FORM_CONFIGURADO", "Formulário {}".format(config["meta_form_id"]),
                       company_id=None, user_id=current_user().id)
                 db.session.commit()
                 flash("Formulário Meta vinculado ao funil.", "success")
