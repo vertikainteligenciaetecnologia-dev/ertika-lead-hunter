@@ -463,9 +463,14 @@ def register_team_operations(
             if not lead or amount <= 0 or not due or not description:
                 flash("Confira lead, descrição, valor e vencimento.", "warning")
                 return redirect(url_for("customer_charges"))
+            latest_sale = LeadSale.query.filter_by(
+                company_id=actor.company_id, lead_id=lead.id
+            ).order_by(LeadSale.sold_at.desc()).first()
             charge = CustomerCharge(
-                company_id=actor.company_id, lead_id=lead.id, created_by=actor.id,
-                description=description, amount=amount, due_date=due
+                company_id=actor.company_id, lead_id=lead.id,
+                sale_id=latest_sale.id if latest_sale else None,
+                created_by=actor.id, description=description,
+                amount=amount, due_date=due
             )
             db.session.add(charge)
             audit("COBRANCA_CLIENTE_CRIADA", "{} · {}".format(description, format_money(amount)), company_id=actor.company_id, user_id=actor.id)
