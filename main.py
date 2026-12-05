@@ -4833,7 +4833,7 @@ def public_campaign_capture(campaign_id):
                     assigned_user_id=None,
                     name=name, phone=phone, email=email,
                     state=state or None, city=city or None,
-                    modality=finance_modality if is_finance_campaign else campaign.segment,
+                    modality=finance_modality if is_finance_campaign else clean_text(campaign.segment, 100),
                     campaign_id=campaign.id,
                     vertical=campaign.segment,
                     source=("Formulário de juros e financiamentos" if is_finance_campaign else "Formulário de prospecção multissetorial"),
