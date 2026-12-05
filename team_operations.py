@@ -678,10 +678,12 @@ def register_team_operations(
             return result
         if actor.role == ROLE_COLLABORATOR and (lead.company_id != actor.company_id or lead.assigned_user_id != actor.id):
             return result
+        phone_digits = normalize_phone(lead.phone or "")
+        phone_international = ("55" + phone_digits) if len(phone_digits) in (10, 11) else phone_digits
         actions = """
         <div class="panel"><h3>Registrar contato realizado</h3>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <a class="btn btn-primary" href="tel:{}">Ligar agora</a>
+            <a class="btn btn-primary" href="tel:+{}">Ligar agora</a>
             <a class="btn btn-light" href="https://wa.me/{}" target="_blank" rel="noopener">Abrir WhatsApp</a>
           </div>
           <form method="post" action="{}">{}
@@ -697,7 +699,7 @@ def register_team_operations(
           {}
         </div>
         """.format(
-            normalize_phone(lead.phone or ""), normalize_phone(lead.phone or ""),
+            phone_international, phone_international,
             url_for("quick_contact_log",lead_id=lead.id),csrf_field(),
             url_for("quick_contact_log",lead_id=lead.id),csrf_field(),
             ("""
