@@ -7247,14 +7247,14 @@ def plan_features(plan):
         return []
 
 
-def asaas_request(path, payload):
+def asaas_request(path, payload=None, method="POST"):
     api_key = os.getenv("ASAAS_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Pagamento ainda não configurado: falta ASAAS_API_KEY.")
     base_url = os.getenv(
         "ASAAS_BASE_URL", "https://api-sandbox.asaas.com/v3"
     ).strip().rstrip("/")
-    body = json.dumps(payload).encode("utf-8")
+    body = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
         base_url + path,
         data=body,
@@ -7264,7 +7264,7 @@ def asaas_request(path, payload):
             "access_token": api_key,
             "User-Agent": "VertikaLeadHunter/1.0"
         },
-        method="POST"
+        method=method.upper()
     )
     try:
         with urllib.request.urlopen(req, timeout=25) as response:
@@ -7568,6 +7568,67 @@ def start_plan_checkout(plan_id):
         logger.exception("Não foi possível criar checkout do plano.")
         flash(str(exc) if isinstance(exc, RuntimeError) else "Não foi possível criar o checkout. Tente novamente.", "warning")
         return redirect(url_for("pricing_plans"))
+
+
+@app.route("/admin/integracoes/asaas/ativar-webhook", methods=["GET"])
+@login_required
+@roles_required(ROLE_MASTER)
+def activate_asaas_webhook():
+    """Provisiona o webhook no Asaas Sandbox sem exigir acesso ao menu do provedor."""
+    webhook_url = request.url_root.rstrip("/") + url_for("asaas_billing_webhook")
+    actor = current_user()
+    webhook_email = clean_text(
+        os.getenv("ASAAS_WEBHOOK_EMAIL") or (actor.email if actor else ""),
+        180
+    )
+    if not webhook_email:
+        flash("Configure um e-mail para alertas do Asaas antes de ativar o webhook.", "warning")
+        return redirect(url_for("pricing_plans"))
+
+    try:
+        existing = asaas_request("/webhooks", None, method="GET")
+        records = existing.get("data", []) if isinstance(existing, dict) else []
+        match = next(
+            (item for item in records if clean_text(item.get("url"), 500) == webhook_url),
+            None
+        )
+        if match:
+            if match.get("enabled"):
+                flash("Webhook do Asaas já está cadastrado e ativo no ambiente de testes.", "success")
+            else:
+                flash("Já existe um webhook para este endereço, mas está desativado. Não criei outro para evitar duplicidade.", "warning")
+            return redirect(url_for("pricing_plans"))
+
+        auth_token = os.getenv("ASAAS_WEBHOOK_TOKEN", "").strip()
+        if len(auth_token) < 32:
+            raise RuntimeError("Token de segurança do webhook não está configurado corretamente.")
+        result = asaas_request("/webhooks", {
+            "name": "Vértika Lead Hunter - pagamentos",
+            "url": webhook_url,
+            "email": webhook_email,
+            "enabled": True,
+            "interrupted": False,
+            "apiVersion": 3,
+            "authToken": auth_token,
+            "sendType": "SEQUENTIALLY",
+            "events": [
+                "CHECKOUT_PAID",
+                "CHECKOUT_CANCELED",
+                "CHECKOUT_EXPIRED",
+                "PAYMENT_CONFIRMED",
+                "PAYMENT_RECEIVED"
+            ]
+        })
+        webhook_id = clean_text(result.get("id"), 100) if isinstance(result, dict) else ""
+        if not webhook_id:
+            raise RuntimeError("O Asaas não confirmou a criação do webhook.")
+        audit("ASAAS_WEBHOOK_CRIADO", "Webhook de pagamentos ativado no Sandbox.", user_id=actor.id)
+        db.session.commit()
+        flash("Integração de notificações do Asaas ativada no ambiente de testes.", "success")
+    except Exception as exc:
+        logger.exception("Falha ao provisionar webhook Asaas.")
+        flash(str(exc) if isinstance(exc, RuntimeError) else "Não foi possível ativar a notificação do Asaas. Verifique a configuração do Sandbox.", "warning")
+    return redirect(url_for("pricing_plans"))
 
 
 @app.route("/webhooks/asaas", methods=["POST"])
