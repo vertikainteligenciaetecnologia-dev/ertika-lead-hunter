@@ -3234,7 +3234,8 @@ def create_company():
     if request.method == "POST":
         name = clean_text(request.form.get("name"), 180)
 
-        document = clean_text(request.form.get("document"), 30) or None
+        document_raw = clean_text(request.form.get("document"), 30)
+        document = cnpj_digits(document_raw) or None
         monthly_fee = money_value(request.form.get("monthly_fee"))
         lead_limit = safe_int(request.form.get("lead_limit"), 100)
 
@@ -5704,15 +5705,18 @@ Indicadores e relatórios: [PREENCHER]
 
 
 def cnpj_digits(value):
-    return re.sub(r"\\D", "", clean_text(value, 30))
+    # Desde julho de 2026, as 12 primeiras posições aceitam letras.
+    return re.sub(r"[^A-Z0-9]", "", clean_text(value, 30).upper())
 
 
 def valid_cnpj(value):
     digits = cnpj_digits(value)
-    if len(digits) != 14 or len(set(digits)) == 1:
+    if not re.fullmatch(r"[A-Z0-9]{12}[0-9]{2}", digits):
+        return False
+    if len(set(digits)) == 1:
         return False
     def digit(base, weights):
-        total = sum(int(n) * w for n, w in zip(base, weights))
+        total = sum((ord(char) - 48) * weight for char, weight in zip(base, weights))
         remainder = total % 11
         return "0" if remainder < 2 else str(11 - remainder)
     first = digit(digits[:12], [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
@@ -5847,8 +5851,20 @@ def contract_detail_content(contract, public_url=None):
         '<a class="btn btn-primary" href="' + html.escape(public_url, quote=True) + '">Abrir assinatura do cliente</a>'
         if public_url else '<span class="muted">Link indisponível ou expirado.</span>'
     )
+    actor = current_user()
     provider_action = ""
-    if not provider_signed:
+    client_internal_action = ""
+    if not client_signed and actor and actor.role == ROLE_ADMIN:
+        client_internal_action = """
+        <form method="post" action="{url}" style="margin-top:12px">
+          {csrf}
+          <label>Nome completo do representante da empresa cliente</label>
+          <input name="signer_name" maxlength="180" required>
+          <label><input type="checkbox" name="accept" value="yes" required style="width:auto"> Li e concordo com o documento em nome da empresa cliente.</label>
+          <button class="btn btn-primary" type="submit">Assinar pela minha empresa</button>
+        </form>
+        """.format(url=url_for("sign_contract_client_internal", contract_id=contract.id), csrf=csrf_field())
+    if not provider_signed and actor and actor.role == ROLE_MASTER:
         provider_action = """
         <form method="post" action="{url}" style="margin-top:12px">
           {csrf}
@@ -5874,6 +5890,7 @@ def contract_detail_content(contract, public_url=None):
     <div class="panel">
       <h3>Assinaturas e evidências</h3>
       <div class="table-wrap"><table><thead><tr><th>Parte</th><th>Signatário</th><th>Data/hora</th></tr></thead><tbody>{signature_rows}</tbody></table></div>
+      {client_internal_action}
       {provider_action}
       <p class="muted">O registro eletrônico armazena nome declarado, aceite, horário, IP, agente do navegador e hash do conteúdo. Este mecanismo não equivale a certificado ICP-Brasil nem substitui avaliação jurídica da adequação da modalidade ao negócio.</p>
     </div>
@@ -5899,6 +5916,7 @@ def contract_detail_content(contract, public_url=None):
         ),
         signature_rows=signature_rows,
         provider_action=provider_action,
+        client_internal_action=client_internal_action,
         body=body
     )
 
@@ -6089,11 +6107,10 @@ def create_contract_v2():
         <button class="btn btn-primary" type="submit">Salvar contrato e gerar link de assinatura</button>
       </form>
     </div>
-    """.format(
-        csrf=csrf_field(),
-        company_field=company_field,
-        template_options=template_options,
-        default_body=html.escape(build_contract_body(
+    """.replace("{csrf}", csrf_field()).replace(
+        "{company_field}", company_field
+    ).replace("{template_options}", template_options).replace(
+        "{default_body}", html.escape(build_contract_body(
             "technology_services",
             {"provider_name": "Vértika Inteligência & Tecnologia"}
         ))
@@ -6230,6 +6247,40 @@ def public_sign_contract(token):
     """, client=contract.client_name, title=contract.title, body=contract.contract_body or "", signed=bool(contract.client_signed_at), csrf=csrf_token())
 
 
+@app.route("/contratos/<int:contract_id>/assinar-cliente", methods=["POST"])
+@login_required
+@roles_required(ROLE_ADMIN)
+def sign_contract_client_internal(contract_id):
+    contract = contract_access_or_404(contract_id)
+    actor = current_user()
+    if contract.company_id != actor.company_id:
+        abort(403)
+    if contract.client_signed_at:
+        flash("A empresa cliente já assinou este contrato.", "warning")
+        return redirect(url_for("contract_detail", contract_id=contract.id))
+    signer = clean_text(request.form.get("signer_name"), 180)
+    if not signer or request.form.get("accept") != "yes":
+        flash("Informe o nome e confirme a leitura.", "warning")
+        return redirect(url_for("contract_detail", contract_id=contract.id))
+    signed_at = utc_now()
+    payload = "\n".join([
+        str(contract.id), contract.title, contract.contract_body or "",
+        contract.client_name or "", signer, signed_at.isoformat(),
+        clean_text(request.remote_addr, 100),
+        clean_text(request.headers.get("User-Agent"), 500)
+    ])
+    contract.client_signer_name = signer
+    contract.client_signed_at = signed_at
+    contract.client_signature_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    contract.client_signature_ip = clean_text(request.remote_addr, 100)
+    contract.client_signature_user_agent = clean_text(request.headers.get("User-Agent"), 500)
+    contract.status = "Aguardando assinatura Vértika"
+    audit("CONTRATO_ASSINADO_CLIENTE_INTERNO", "Assinatura eletrônica declarada por " + signer, company_id=contract.company_id, user_id=actor.id)
+    db.session.commit()
+    flash("Assinatura da empresa registrada.", "success")
+    return redirect(url_for("contract_detail", contract_id=contract.id))
+
+
 @app.route("/contratos/<int:contract_id>/assinar-interno", methods=["POST"])
 @login_required
 @roles_required(ROLE_MASTER, ROLE_ADMIN)
@@ -6266,8 +6317,8 @@ def sign_contract_provider(contract_id):
 
 # Reaproveita os endereços já usados no menu e em testes, substituindo
 # somente a implementação das duas telas antigas de contratos.
-app.view_functions["contracts"] = contracts_v2
-app.view_functions["create_contract"] = create_contract_v2
+app.view_functions["contracts"] = roles_required(ROLE_MASTER, ROLE_ADMIN)(contracts_v2)
+app.view_functions["create_contract"] = roles_required(ROLE_MASTER, ROLE_ADMIN)(create_contract_v2)
 
 
 def initialize_database():
