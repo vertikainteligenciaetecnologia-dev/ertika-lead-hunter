@@ -663,30 +663,6 @@ def register_team_operations(
         return html.replace("</main>", extra + "</main>", 1)
     app.view_functions["dashboard"] = dashboard_with_team_data
 
-    # Acrescenta ações seguras de edição e redefinição de senha na tela de equipe.
-    original_users = app.view_functions["users"]
-    def users_with_actions(*args, **kwargs):
-        original_result = original_users(*args, **kwargs)
-        if request.method != "GET":
-            return original_result
-        result = str(original_result)
-        actor = current_user()
-        q = User.query
-        if actor.role != ROLE_MASTER:
-            q = q.filter_by(company_id=actor.company_id, role=ROLE_COLLABORATOR)
-        else:
-            q = q.filter(User.role != ROLE_MASTER)
-        people = q.order_by(User.name.asc()).all()
-        rows = "".join("<tr><td>{}</td><td>{}</td><td><a href='{}'>Editar</a> · <a href='{}'>Redefinir senha</a></td></tr>".format(
-            __import__("html").escape(p.name),
-            __import__("html").escape(p.email),
-            url_for("edit_team_user",user_id=p.id),
-            url_for("reset_team_user_password",user_id=p.id)
-        ) for p in people)
-        panel = "<div class='panel'><h3>Gerenciar equipe</h3><div class='table-wrap'><table><thead><tr><th>Colaborador</th><th>E-mail</th><th>Ações</th></tr></thead><tbody>{}</tbody></table></div></div>".format(rows or "<tr><td colspan='3'>Nenhum colaborador.</td></tr>")
-        return result.replace("</main>", panel + "</main>", 1)
-    app.view_functions["users"] = users_with_actions
-
     # Insere registro rápido de ligação/WhatsApp e venda no detalhe do lead.
     original_lead_detail = app.view_functions["lead_detail"]
     def lead_detail_with_crm_actions(lead_id, *args, **kwargs):
