@@ -3751,7 +3751,7 @@ def users():
         )
         action_html = "-"
         if can_toggle:
-            action_label = "Bloquear" if item.active else "Reativar"
+            action_label = "Desativar" if item.active else "Reativar"
             action_html = """
             <form method="post" action="{url}">
               {csrf}
@@ -3834,7 +3834,7 @@ def toggle_user(user_id):
 
     flash(
         "Usuário {}.".format(
-            "bloqueado" if not target.active else "reativado"
+            "desativado" if not target.active else "reativado"
         ),
         "success"
     )
