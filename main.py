@@ -7121,7 +7121,7 @@ def pricing_plans():
                 + csrf_field()
                 + '<label>Forma de pagamento</label><select name="payment_method" required>'
                 + '<option value="PIX">PIX</option><option value="CREDIT_CARD">Cartão de crédito</option>'
-                + '<option value="DEBIT_CARD">Cartão de débito (conforme opções do Asaas)</option><option value="BOLETO">Boleto</option></select>'
+                + '<option value="DEBIT_CARD">Cartão de débito (integração pendente)</option><option value="BOLETO">Boleto</option></select>'
                 + '<button class="btn btn-primary" type="submit">Escolher este plano</button></form>'
                 if actor.role == ROLE_ADMIN and company else
                 '<span class="muted">A contratação é gerenciada pelo administrador da empresa.</span>'
@@ -7321,6 +7321,9 @@ def start_plan_checkout(plan_id):
     if selected_method not in allowed_methods:
         flash("Selecione uma forma de pagamento válida.", "warning")
         return redirect(url_for("pricing_plans"))
+    if selected_method == "DEBIT_CARD":
+        flash("Cartão de débito ainda depende de integração com um provedor compatível. O link recorrente Asaas aceita PIX, crédito e boleto.", "warning")
+        return redirect(url_for("pricing_plans"))
     external_reference = "VH-{}-{}".format(company.id, secrets.token_hex(12))
     order = SubscriptionOrder(
         company_id=company.id,
@@ -7335,11 +7338,7 @@ def start_plan_checkout(plan_id):
     billing_type = {
         "PIX": "PIX",
         "CREDIT_CARD": "CREDIT_CARD",
-        "BOLETO": "BOLETO",
-        # O Asaas usa UNDEFINED quando o pagador escolhe entre as formas
-        # habilitadas na conta; isso permite apresentar a opção de débito
-        # sem enviar um enum DEBIT_CARD que a API não aceita.
-        "DEBIT_CARD": "UNDEFINED"
+        "BOLETO": "BOLETO"
     }[selected_method]
     payload = {
         "billingType": billing_type,
