@@ -1,0 +1,611 @@
+# Operações da equipe, ponto, leads assumidos e cobranças do CRM.
+from datetime import datetime, timedelta
+from flask import request, redirect, url_for, flash, abort, jsonify
+from sqlalchemy import and_, or_
+
+
+def register_team_operations(
+    app, db, User, Lead, ContactLog, Company, current_user, current_company,
+    roles_required, login_required, page, csrf_field, clean_text,
+    normalize_phone, utc_now, audit, safe_int, parse_date, format_money,
+    lead_status_badge, ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR
+):
+    class AttendancePunch(db.Model):
+        __tablename__ = "attendance_punches"
+        id = db.Column(db.Integer, primary_key=True)
+        company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=False, index=True)
+        user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+        punch_type = db.Column(db.String(24), nullable=False)
+        punched_at = db.Column(db.DateTime, nullable=False, default=utc_now, index=True)
+        created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+
+    class CompanyTeamPolicy(db.Model):
+        __tablename__ = "company_team_policies"
+        id = db.Column(db.Integer, primary_key=True)
+        company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=False, unique=True)
+        lunch_mode = db.Column(db.String(16), nullable=False, default="flexible")
+        fixed_lunch_start = db.Column(db.String(5), default="12:00")
+        fixed_lunch_end = db.Column(db.String(5), default="13:00")
+        lunch_minutes = db.Column(db.Integer, nullable=False, default=60)
+        updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+
+    class LeadSale(db.Model):
+        __tablename__ = "lead_sales"
+        id = db.Column(db.Integer, primary_key=True)
+        company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=False, index=True)
+        lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"), nullable=False, index=True)
+        user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+        amount = db.Column(db.Numeric(12, 2), nullable=False)
+        status = db.Column(db.String(24), nullable=False, default="Registrada")
+        notes = db.Column(db.Text)
+        sold_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+        created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+
+    class CustomerCharge(db.Model):
+        __tablename__ = "customer_charges"
+        id = db.Column(db.Integer, primary_key=True)
+        company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=False, index=True)
+        lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"), nullable=False, index=True)
+        sale_id = db.Column(db.Integer, db.ForeignKey("lead_sales.id"), nullable=True)
+        created_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+        description = db.Column(db.String(220), nullable=False)
+        amount = db.Column(db.Numeric(12, 2), nullable=False)
+        due_date = db.Column(db.Date, nullable=False)
+        status = db.Column(db.String(24), nullable=False, default="Aberta")
+        paid_at = db.Column(db.DateTime)
+        created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+
+    def company_policy(company_id, create=False):
+        policy = CompanyTeamPolicy.query.filter_by(company_id=company_id).first()
+        if not policy and create:
+            policy = CompanyTeamPolicy(company_id=company_id)
+            db.session.add(policy)
+            db.session.flush()
+        return policy
+
+    def require_company_lead(lead_id):
+        actor = current_user()
+        lead = db.session.get(Lead, lead_id)
+        if not lead:
+            abort(404)
+        if actor.role != ROLE_MASTER and lead.company_id != actor.company_id:
+            abort(403)
+        if actor.role == ROLE_COLLABORATOR and lead.assigned_user_id != actor.id:
+            abort(403)
+        return lead
+
+    def today_punches(user_id):
+        start = datetime.combine(utc_now().date(), datetime.min.time())
+        end = start + timedelta(days=1)
+        return AttendancePunch.query.filter(
+            AttendancePunch.user_id == user_id,
+            AttendancePunch.punched_at >= start,
+            AttendancePunch.punched_at < end
+        ).order_by(AttendancePunch.punched_at.asc()).all()
+
+    @app.before_request
+    def update_team_presence():
+        actor = current_user()
+        if actor and actor.active and request.endpoint not in ("static",):
+            now = utc_now()
+            if not actor.last_seen or (now - actor.last_seen).total_seconds() >= 45:
+                try:
+                    actor.last_seen = now
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
+
+    @app.route("/leads/disponiveis")
+    @login_required
+    @roles_required(ROLE_COLLABORATOR)
+    def available_leads():
+        actor = current_user()
+        records = Lead.query.filter_by(
+            company_id=actor.company_id, assigned_user_id=None
+        ).order_by(Lead.created_at.asc()).limit(200).all()
+        rows = "".join(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td><form method='post' action='{}'>{}<button class='btn btn-primary'>Assumir lead</button></form></td></tr>".format(
+                __import__("html").escape(item.name),
+                __import__("html").escape(item.phone or "-"),
+                lead_status_badge(item.status),
+                url_for("claim_available_lead", lead_id=item.id),
+                csrf_field()
+            ) for item in records
+        )
+        return page("Leads disponíveis", """
+          <div class="panel"><p>Assuma uma oportunidade para iniciar o atendimento. Depois de assumida, ela ficará vinculada ao seu CRM individual.</p>
+          <div class="table-wrap"><table><thead><tr><th>Lead</th><th>Telefone</th><th>Status</th><th>Ação</th></tr></thead>
+          <tbody>{}</tbody></table></div></div>
+        """.format(rows or "<tr><td colspan='4'>Nenhum lead disponível no momento.</td></tr>"), actor)
+
+    @app.route("/leads/<int:lead_id>/assumir", methods=["POST"])
+    @login_required
+    @roles_required(ROLE_COLLABORATOR)
+    def claim_available_lead(lead_id):
+        actor = current_user()
+        changed = Lead.query.filter_by(
+            id=lead_id, company_id=actor.company_id, assigned_user_id=None
+        ).update({"assigned_user_id": actor.id, "updated_at": utc_now()}, synchronize_session=False)
+        if changed != 1:
+            db.session.rollback()
+            flash("Este lead já foi assumido ou não está disponível para sua empresa.", "warning")
+        else:
+            audit("LEAD_ASSUMIDO", "Lead #{}".format(lead_id), company_id=actor.company_id, user_id=actor.id)
+            db.session.commit()
+            flash("Lead assumido. Ele agora está no seu CRM.", "success")
+        return redirect(url_for("available_leads"))
+
+    @app.route("/ponto", methods=["GET", "POST"])
+    @login_required
+    @roles_required(ROLE_COLLABORATOR)
+    def collaborator_time_clock():
+        actor = current_user()
+        punches = today_punches(actor.id)
+        policy = company_policy(actor.company_id, create=True)
+        if request.method == "POST":
+            kind = clean_text(request.form.get("punch_type"), 24)
+            sequence = [p.punch_type for p in punches]
+            allowed = {
+                "ENTRADA": not sequence,
+                "INICIO_ALMOCO": sequence == ["ENTRADA"],
+                "RETORNO_ALMOCO": sequence == ["ENTRADA", "INICIO_ALMOCO"],
+                "SAIDA": sequence == ["ENTRADA", "INICIO_ALMOCO", "RETORNO_ALMOCO"]
+            }
+            if kind not in allowed or not allowed[kind]:
+                flash("Registro fora da sequência permitida. Confira seu ponto de hoje.", "warning")
+                return redirect(url_for("collaborator_time_clock"))
+            now = utc_now()
+            if kind == "INICIO_ALMOCO" and policy.lunch_mode == "fixed":
+                try:
+                    scheduled = datetime.strptime(policy.fixed_lunch_start, "%H:%M").time()
+                    if now.time() < scheduled:
+                        flash("Seu almoço está configurado para começar às {}.".format(policy.fixed_lunch_start), "warning")
+                        return redirect(url_for("collaborator_time_clock"))
+                except ValueError:
+                    pass
+            if kind == "RETORNO_ALMOCO":
+                started = punches[-1].punched_at
+                if now < started + timedelta(minutes=policy.lunch_minutes or 60):
+                    flash("O intervalo de almoço deve completar pelo menos uma hora.", "warning")
+                    return redirect(url_for("collaborator_time_clock"))
+                if policy.lunch_mode == "fixed" and policy.fixed_lunch_end:
+                    try:
+                        scheduled_end = datetime.strptime(policy.fixed_lunch_end, "%H:%M").time()
+                        if now.time() < scheduled_end:
+                            flash("Seu retorno está configurado para às {}.".format(policy.fixed_lunch_end), "warning")
+                            return redirect(url_for("collaborator_time_clock"))
+                    except ValueError:
+                        pass
+            db.session.add(AttendancePunch(
+                company_id=actor.company_id, user_id=actor.id,
+                punch_type=kind, punched_at=now
+            ))
+            audit("PONTO_{}".format(kind), "Registro de ponto do colaborador", company_id=actor.company_id, user_id=actor.id)
+            db.session.commit()
+            flash("Ponto registrado às {}.".format(now.strftime("%H:%M")), "success")
+            return redirect(url_for("collaborator_time_clock"))
+        labels = {"ENTRADA":"Entrada", "INICIO_ALMOCO":"Início do almoço", "RETORNO_ALMOCO":"Retorno do almoço", "SAIDA":"Saída"}
+        rows = "".join("<tr><td>{}</td><td>{}</td></tr>".format(labels.get(p.punch_type,p.punch_type),p.punched_at.strftime("%d/%m/%Y %H:%M:%S")) for p in punches)
+        sequence = [p.punch_type for p in punches]
+        next_kind = next((k for k in ("ENTRADA","INICIO_ALMOCO","RETORNO_ALMOCO","SAIDA") if k not in sequence), None)
+        button = ""
+        if next_kind:
+            button = "<form method='post'>{}<input type='hidden' name='punch_type' value='{}'><button class='btn btn-primary'>Registrar {}</button></form>".format(
+                csrf_field(), next_kind, labels[next_kind]
+            )
+        else:
+            button = "<p><b>Jornada de hoje concluída.</b></p>"
+        return page("Meu controle de ponto", """
+          <div class="panel"><h3>Registro diário</h3><p>Almoço mínimo: {} minutos. Regime: {}.</p>{}</div>
+          <div class="panel"><h3>Histórico de hoje</h3><table><thead><tr><th>Etapa</th><th>Horário</th></tr></thead><tbody>{}</tbody></table></div>
+        """.format(policy.lunch_minutes, "Horário fixo" if policy.lunch_mode=="fixed" else "Horário flexível", button, rows or "<tr><td colspan='2'>Nenhum registro hoje.</td></tr>"), actor)
+
+    @app.route("/equipe/ponto", methods=["GET", "POST"])
+    @login_required
+    @roles_required(ROLE_MASTER, ROLE_ADMIN)
+    def team_attendance():
+        actor = current_user()
+        company_id = None if actor.role == ROLE_MASTER else actor.company_id
+        if request.method == "POST":
+            if actor.role == ROLE_MASTER:
+                company_id = safe_int(request.form.get("company_id"))
+            if not company_id:
+                abort(400)
+            policy = company_policy(company_id, create=True)
+            mode = clean_text(request.form.get("lunch_mode"), 16)
+            start = clean_text(request.form.get("fixed_lunch_start"), 5)
+            end = clean_text(request.form.get("fixed_lunch_end"), 5)
+            if mode not in ("fixed", "flexible"):
+                abort(400)
+            if mode == "fixed":
+                try:
+                    datetime.strptime(start, "%H:%M")
+                    datetime.strptime(end, "%H:%M")
+                    a = datetime.strptime(start, "%H:%M")
+                    b = datetime.strptime(end, "%H:%M")
+                    if b <= a or (b-a).total_seconds() < 3600:
+                        raise ValueError()
+                except ValueError:
+                    flash("Defina horários válidos com intervalo mínimo de uma hora.", "warning")
+                    return redirect(url_for("team_attendance"))
+            policy.lunch_mode = mode
+            policy.fixed_lunch_start = start or "12:00"
+            policy.fixed_lunch_end = end or "13:00"
+            policy.lunch_minutes = 60
+            audit("POLITICA_PONTO_ATUALIZADA", mode, company_id=company_id, user_id=actor.id)
+            db.session.commit()
+            flash("Configuração de almoço salva.", "success")
+            return redirect(url_for("team_attendance"))
+        companies = Company.query.order_by(Company.name).all() if actor.role == ROLE_MASTER else [current_company()]
+        company_blocks = ""
+        for company in companies:
+            if not company:
+                continue
+            policy = company_policy(company.id, create=False)
+            mode = policy.lunch_mode if policy else "flexible"
+            start = policy.fixed_lunch_start if policy else "12:00"
+            end = policy.fixed_lunch_end if policy else "13:00"
+            company_field = "<input type='hidden' name='company_id' value='{}'>".format(company.id) if actor.role == ROLE_MASTER else ""
+            company_blocks += """
+            <div class="panel"><h3>{}</h3><form method="post">{}{}
+              <label>Horário de almoço</label><select name="lunch_mode">
+                <option value="fixed" {}>Fixo, definido pelo administrador</option>
+                <option value="flexible" {}>Flexível, escolhido pelo colaborador</option>
+              </select>
+              <div class="grid"><div><label>Início previsto</label><input type="time" name="fixed_lunch_start" value="{}"></div>
+              <div><label>Retorno previsto</label><input type="time" name="fixed_lunch_end" value="{}"></div></div>
+              <button class="btn btn-primary">Salvar configuração</button>
+            </form></div>
+            """.format(
+                __import__("html").escape(company.trade_name or company.name),
+                csrf_field(), company_field,
+                "selected" if mode=="fixed" else "",
+                "selected" if mode=="flexible" else "",
+                start, end
+            )
+        q = AttendancePunch.query
+        if company_id:
+            q = q.filter_by(company_id=company_id)
+        else:
+            q = q.filter(AttendancePunch.company_id.in_([c.id for c in companies if c]))
+        today_start = datetime.combine(utc_now().date(), datetime.min.time())
+        punches = q.filter(AttendancePunch.punched_at >= today_start).order_by(AttendancePunch.punched_at.desc()).limit(500).all()
+        user_ids = list({p.user_id for p in punches})
+        users = {u.id:u for u in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
+        punch_rows = "".join("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            __import__("html").escape(users[p.user_id].name if p.user_id in users else "Usuário"),
+            __import__("html").escape(users[p.user_id].email if p.user_id in users else ""),
+            p.punch_type, p.punched_at.strftime("%H:%M:%S")
+        ) for p in punches)
+        return page("Controle de ponto da equipe", company_blocks + """
+          <div class="panel"><h3>Registros de hoje</h3><div class="table-wrap"><table>
+          <thead><tr><th>Colaborador</th><th>E-mail</th><th>Etapa</th><th>Horário</th></tr></thead>
+          <tbody>{}</tbody></table></div></div>
+        """.format(punch_rows or "<tr><td colspan='4'>Nenhum ponto registrado hoje.</td></tr>"), actor)
+
+    @app.route("/api/equipe/presenca")
+    @login_required
+    @roles_required(ROLE_MASTER, ROLE_ADMIN)
+    def team_presence_api():
+        actor = current_user()
+        q = User.query.filter(User.active.is_(True), User.role == ROLE_COLLABORATOR)
+        if actor.role != ROLE_MASTER:
+            q = q.filter(User.company_id == actor.company_id)
+        now = utc_now()
+        data = []
+        for item in q.order_by(User.name.asc()).all():
+            seen = item.last_seen
+            online = bool(seen and (now - seen).total_seconds() <= 180)
+            data.append({
+                "id": item.id, "name": item.name, "email": item.email,
+                "online": online,
+                "last_seen": seen.strftime("%d/%m/%Y %H:%M:%S") if seen else None
+            })
+        return jsonify({"team": data})
+
+    @app.route("/equipe/vendas", methods=["GET", "POST"])
+    @login_required
+    @roles_required(ROLE_MASTER, ROLE_ADMIN)
+    def team_sales():
+        actor = current_user()
+        company_id = None if actor.role == ROLE_MASTER else actor.company_id
+        q = LeadSale.query
+        if company_id:
+            q = q.filter_by(company_id=company_id)
+        records = q.order_by(LeadSale.sold_at.desc()).limit(500).all()
+        user_ids = list({x.user_id for x in records})
+        lead_ids = list({x.lead_id for x in records})
+        users = {x.id:x for x in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
+        leads = {x.id:x for x in Lead.query.filter(Lead.id.in_(lead_ids)).all()} if lead_ids else {}
+        rows = "".join("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            __import__("html").escape(leads[x.lead_id].name if x.lead_id in leads else "Lead"),
+            __import__("html").escape(users[x.user_id].name if x.user_id in users else "Colaborador"),
+            format_money(x.amount), x.sold_at.strftime("%d/%m/%Y %H:%M"),
+            __import__("html").escape(x.status)
+        ) for x in records)
+        return page("Vendas registradas pela equipe", """
+          <div class="panel"><p>Vendas e conversões registradas pelos colaboradores, restritas à empresa.</p>
+          <div class="table-wrap"><table><thead><tr><th>Lead</th><th>Colaborador</th><th>Valor</th><th>Data</th><th>Status</th></tr></thead>
+          <tbody>{}</tbody></table></div></div>
+        """.format(rows or "<tr><td colspan='5'>Nenhuma venda registrada.</td></tr>"), actor)
+
+    @app.route("/lead/<int:lead_id>/venda", methods=["POST"])
+    @login_required
+    @roles_required(ROLE_COLLABORATOR)
+    def register_lead_sale(lead_id):
+        lead = require_company_lead(lead_id)
+        actor = current_user()
+        raw = clean_text(request.form.get("amount"), 40).replace("R$", "").replace(".", "").replace(",", ".")
+        try:
+            amount = round(float(raw), 2)
+        except (ValueError, TypeError):
+            amount = 0
+        if amount <= 0:
+            flash("Informe um valor de venda válido.", "warning")
+            return redirect(url_for("lead_detail", lead_id=lead.id))
+        sale = LeadSale(
+            company_id=actor.company_id, lead_id=lead.id, user_id=actor.id,
+            amount=amount, status="Registrada",
+            notes=clean_text(request.form.get("notes"), 2000), sold_at=utc_now()
+        )
+        lead.status = "Convertido"
+        lead.updated_at = utc_now()
+        db.session.add(sale)
+        audit("VENDA_REGISTRADA", "Lead #{} · {}".format(lead.id, format_money(amount)), company_id=actor.company_id, user_id=actor.id)
+        db.session.commit()
+        flash("Venda registrada no seu CRM. O administrador já pode acompanhá-la.", "success")
+        return redirect(url_for("lead_detail", lead_id=lead.id))
+
+    @app.route("/lead/<int:lead_id>/contato-rapido", methods=["POST"])
+    @login_required
+    def quick_contact_log(lead_id):
+        lead = require_company_lead(lead_id)
+        actor = current_user()
+        channel = clean_text(request.form.get("channel"), 40)
+        if channel not in ("Telefone", "WhatsApp"):
+            abort(400)
+        log = ContactLog(
+            lead_id=lead.id, user_id=actor.id, channel=channel,
+            result=clean_text(request.form.get("result"), 120) or "Contato iniciado",
+            notes=clean_text(request.form.get("notes"), 2000),
+            created_at=utc_now()
+        )
+        db.session.add(log)
+        audit("CONTATO_REGISTRADO", "{} · Lead #{}".format(channel, lead.id), company_id=lead.company_id, user_id=actor.id)
+        db.session.commit()
+        flash("{} registrado no histórico.".format(channel), "success")
+        return redirect(url_for("lead_detail", lead_id=lead.id))
+
+    @app.route("/empresa/cobrancas", methods=["GET", "POST"])
+    @login_required
+    @roles_required(ROLE_ADMIN)
+    def customer_charges():
+        actor = current_user()
+        if request.method == "POST":
+            lead_id = safe_int(request.form.get("lead_id"))
+            lead = Lead.query.filter_by(id=lead_id, company_id=actor.company_id).first()
+            amount_raw = clean_text(request.form.get("amount"), 40).replace("R$", "").replace(".", "").replace(",", ".")
+            try:
+                amount = round(float(amount_raw), 2)
+            except (ValueError, TypeError):
+                amount = 0
+            due = parse_date(request.form.get("due_date"))
+            description = clean_text(request.form.get("description"), 220)
+            if not lead or amount <= 0 or not due or not description:
+                flash("Confira lead, descrição, valor e vencimento.", "warning")
+                return redirect(url_for("customer_charges"))
+            charge = CustomerCharge(
+                company_id=actor.company_id, lead_id=lead.id, created_by=actor.id,
+                description=description, amount=amount, due_date=due
+            )
+            db.session.add(charge)
+            audit("COBRANCA_CLIENTE_CRIADA", "{} · {}".format(description, format_money(amount)), company_id=actor.company_id, user_id=actor.id)
+            db.session.commit()
+            flash("Cobrança do cliente registrada no CRM da sua empresa.", "success")
+            return redirect(url_for("customer_charges"))
+        leads = Lead.query.filter_by(company_id=actor.company_id).order_by(Lead.name.asc()).limit(500).all()
+        options = "".join("<option value='{}'>{}</option>".format(x.id, __import__("html").escape(x.name)) for x in leads)
+        records = CustomerCharge.query.filter_by(company_id=actor.company_id).order_by(CustomerCharge.due_date.desc()).limit(500).all()
+        lead_map = {x.id:x for x in leads}
+        rows = "".join("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            __import__("html").escape(lead_map[x.lead_id].name if x.lead_id in lead_map else "Lead"),
+            __import__("html").escape(x.description), format_money(x.amount),
+            x.due_date.strftime("%d/%m/%Y"), __import__("html").escape(x.status),
+            ("<form method='post' action='{}'>{}<button class='btn btn-light'>Marcar como paga</button></form>".format(url_for("mark_customer_charge_paid", charge_id=x.id),csrf_field()) if x.status!="Paga" else "Paga")
+        ) for x in records)
+        return page("Cobranças dos clientes da empresa", """
+          <div class="panel"><h3>Registrar cobrança vinculada ao CRM</h3><form method="post">{}
+          <label>Lead / cliente</label><select name="lead_id" required><option value="">Selecione</option>{}</select>
+          <label>Descrição</label><input name="description" required maxlength="220">
+          <div class="grid"><div><label>Valor (R$)</label><input name="amount" inputmode="decimal" required></div>
+          <div><label>Vencimento</label><input type="date" name="due_date" required></div></div>
+          <button class="btn btn-primary">Registrar cobrança do cliente</button></form></div>
+          <div class="panel"><h3>Contas a receber</h3><div class="table-wrap"><table><thead><tr><th>Cliente</th><th>Descrição</th><th>Valor</th><th>Vencimento</th><th>Status</th><th>Ação</th></tr></thead><tbody>{}</tbody></table></div></div>
+        """.format(csrf_field(), options, rows or "<tr><td colspan='6'>Nenhuma cobrança cadastrada.</td></tr>"), actor)
+
+    @app.route("/empresa/cobrancas/<int:charge_id>/paga", methods=["POST"])
+    @login_required
+    @roles_required(ROLE_ADMIN)
+    def mark_customer_charge_paid(charge_id):
+        actor = current_user()
+        charge = CustomerCharge.query.filter_by(id=charge_id, company_id=actor.company_id).first()
+        if not charge:
+            abort(404)
+        charge.status = "Paga"
+        charge.paid_at = utc_now()
+        audit("COBRANCA_CLIENTE_PAGA", "Cobrança #{}".format(charge.id), company_id=actor.company_id, user_id=actor.id)
+        db.session.commit()
+        flash("Pagamento registrado.", "success")
+        return redirect(url_for("customer_charges"))
+
+    @app.route("/usuarios/<int:user_id>/senha", methods=["GET", "POST"])
+    @login_required
+    @roles_required(ROLE_MASTER, ROLE_ADMIN)
+    def reset_team_user_password(user_id):
+        actor = current_user()
+        target = db.session.get(User, user_id)
+        if not target or target.role == ROLE_MASTER:
+            abort(404)
+        if actor.role == ROLE_ADMIN and (target.company_id != actor.company_id or target.role != ROLE_COLLABORATOR):
+            abort(403)
+        if request.method == "POST":
+            password = request.form.get("password", "")
+            if len(password) < 10:
+                flash("A senha precisa ter pelo menos 10 caracteres.", "warning")
+            else:
+                target.set_password(password)
+                target.must_change_password = True
+                audit("SENHA_COLABORADOR_REDEFINIDA", target.email, company_id=target.company_id, user_id=actor.id)
+                db.session.commit()
+                flash("Senha redefinida. O colaborador deverá alterá-la no próximo acesso.", "success")
+                return redirect(url_for("users"))
+        return page("Redefinir senha do colaborador", """
+          <div class="panel"><form method="post">{}<label>Nova senha provisória</label>
+          <div class="password-wrap"><input id="team-reset-password" type="password" name="password" minlength="10" required>
+          <button type="button" class="password-toggle" onclick="togglePassword('team-reset-password',this)">Mostrar</button></div>
+          <button class="btn btn-primary">Salvar nova senha</button></form></div>
+        """.format(csrf_field()), actor)
+
+    @app.route("/usuarios/<int:user_id>/editar", methods=["GET", "POST"])
+    @login_required
+    @roles_required(ROLE_MASTER, ROLE_ADMIN)
+    def edit_team_user(user_id):
+        actor = current_user()
+        target = db.session.get(User, user_id)
+        if not target or target.role == ROLE_MASTER:
+            abort(404)
+        if actor.role == ROLE_ADMIN and (target.company_id != actor.company_id or target.role != ROLE_COLLABORATOR):
+            abort(403)
+        if request.method == "POST":
+            name = clean_text(request.form.get("name"), 180)
+            email = clean_text(request.form.get("email"), 180).lower()
+            duplicate = User.query.filter(User.email == email, User.id != target.id).first()
+            if not name or "@" not in email or duplicate:
+                flash("Confira nome e e-mail; o e-mail precisa ser único.", "warning")
+            else:
+                target.name, target.email = name, email
+                audit("USUARIO_EDITADO", email, company_id=target.company_id, user_id=actor.id)
+                db.session.commit()
+                flash("Cadastro do colaborador atualizado.", "success")
+                return redirect(url_for("users"))
+        return page("Editar colaborador", """
+          <div class="panel"><form method="post">{}<label>Nome</label><input name="name" value="{}" required>
+          <label>E-mail</label><input type="email" name="email" value="{}" required>
+          <button class="btn btn-primary">Salvar</button></form></div>
+        """.format(csrf_field(), __import__("html").escape(target.name,quote=True), __import__("html").escape(target.email,quote=True)), actor)
+
+    # Complementa a navegação sem remover as rotas existentes.
+    original_navigation = app.view_functions.get("__unused_navigation")
+    def add_team_navigation(user):
+        items = navigation_items_original(user)
+        if user.role == ROLE_COLLABORATOR:
+            items += [("Leads disponíveis", "available_leads"), ("Meu ponto", "collaborator_time_clock")]
+        elif user.role == ROLE_ADMIN:
+            items += [("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales"), ("Cobranças dos clientes", "customer_charges")]
+        elif user.role == ROLE_MASTER:
+            items += [("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales")]
+        return items
+
+    # Preserve o gerador original de menu passado pelo módulo chamador.
+    app.config["VERTIKA_TEAM_NAVIGATION"] = add_team_navigation
+
+    original_dashboard = app.view_functions["dashboard"]
+    def dashboard_with_team_data(*args, **kwargs):
+        result = original_dashboard(*args, **kwargs)
+        actor = current_user()
+        if not actor or actor.role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
+            return result
+        html = str(result)
+        if actor.role == ROLE_ADMIN:
+            q = User.query.filter_by(company_id=actor.company_id, role=ROLE_COLLABORATOR, active=True)
+            staff = q.order_by(User.name.asc()).all()
+            now = utc_now()
+            rows = "".join("<tr><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+                __import__("html").escape(u.name),
+                ("<span style='color:#138a52;font-weight:700'>Online</span>" if u.last_seen and (now-u.last_seen).total_seconds()<=180 else "Offline"),
+                u.last_seen.strftime("%d/%m/%Y %H:%M") if u.last_seen else "Nunca acessou"
+            ) for u in staff)
+            extra = """
+            <div class="panel"><h3>Equipe em tempo real</h3><p>Presença atualizada durante a navegação dos colaboradores.</p>
+            <div class="table-wrap"><table><thead><tr><th>Colaborador</th><th>Status</th><th>Visto por último</th></tr></thead><tbody>{}</tbody></table></div>
+            <p><a class="btn btn-light" href="{}">Gerenciar equipe e ponto</a> <a class="btn btn-light" href="{}">Vendas da equipe</a> <a class="btn btn-light" href="{}">Cobranças dos clientes</a></p></div>
+            """.format(rows or "<tr><td colspan='3'>Nenhum colaborador cadastrado.</td></tr>",url_for("users"),url_for("team_sales"),url_for("customer_charges"))
+        else:
+            extra = """
+            <div class="panel"><h3>Meu CRM de atendimento</h3><p>Assuma novas oportunidades, registre o ponto e acompanhe seu trabalho.</p>
+            <a class="btn btn-primary" href="{}">Leads disponíveis</a> <a class="btn btn-light" href="{}">Meu ponto</a></div>
+            """.format(url_for("available_leads"),url_for("collaborator_time_clock"))
+        return html.replace("</main>", extra + "</main>", 1)
+    app.view_functions["dashboard"] = dashboard_with_team_data
+
+    # Acrescenta ações seguras de edição e redefinição de senha na tela de equipe.
+    original_users = app.view_functions["users"]
+    def users_with_actions(*args, **kwargs):
+        result = str(original_users(*args, **kwargs))
+        actor = current_user()
+        q = User.query
+        if actor.role != ROLE_MASTER:
+            q = q.filter_by(company_id=actor.company_id, role=ROLE_COLLABORATOR)
+        else:
+            q = q.filter(User.role != ROLE_MASTER)
+        people = q.order_by(User.name.asc()).all()
+        rows = "".join("<tr><td>{}</td><td>{}</td><td><a href='{}'>Editar</a> · <a href='{}'>Redefinir senha</a></td></tr>".format(
+            __import__("html").escape(p.name),
+            __import__("html").escape(p.email),
+            url_for("edit_team_user",user_id=p.id),
+            url_for("reset_team_user_password",user_id=p.id)
+        ) for p in people)
+        panel = "<div class='panel'><h3>Gerenciar equipe</h3><div class='table-wrap'><table><thead><tr><th>Colaborador</th><th>E-mail</th><th>Ações</th></tr></thead><tbody>{}</tbody></table></div></div>".format(rows or "<tr><td colspan='3'>Nenhum colaborador.</td></tr>")
+        return result.replace("</main>", panel + "</main>", 1)
+    app.view_functions["users"] = users_with_actions
+
+    # Insere registro rápido de ligação/WhatsApp e venda no detalhe do lead.
+    original_lead_detail = app.view_functions["lead_detail"]
+    def lead_detail_with_crm_actions(lead_id, *args, **kwargs):
+        result = str(original_lead_detail(lead_id, *args, **kwargs))
+        actor = current_user()
+        if not actor or actor.role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
+            return result
+        lead = db.session.get(Lead, lead_id)
+        if not lead or (actor.role == ROLE_ADMIN and lead.company_id != actor.company_id):
+            return result
+        if actor.role == ROLE_COLLABORATOR and (lead.company_id != actor.company_id or lead.assigned_user_id != actor.id):
+            return result
+        actions = """
+        <div class="panel"><h3>Registrar contato realizado</h3>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <a class="btn btn-primary" href="tel:{}">Ligar agora</a>
+            <a class="btn btn-light" href="https://wa.me/{}" target="_blank" rel="noopener">Abrir WhatsApp</a>
+          </div>
+          <form method="post" action="{}">{}
+            <input type="hidden" name="channel" value="Telefone">
+            <label>Resultado da ligação</label><select name="result"><option>Atendeu</option><option>Não atendeu</option><option>Ocupado</option><option>Retorno agendado</option><option>Sem interesse</option></select>
+            <label>Observações</label><textarea name="notes"></textarea><button class="btn btn-light">Salvar ligação</button>
+          </form>
+          <form method="post" action="{}">{}
+            <input type="hidden" name="channel" value="WhatsApp">
+            <label>Resultado do WhatsApp</label><select name="result"><option>Mensagem enviada</option><option>Respondeu</option><option>Sem resposta</option></select>
+            <label>Observações</label><textarea name="notes"></textarea><button class="btn btn-light">Salvar contato WhatsApp</button>
+          </form>
+          {}
+        </div>
+        """.format(
+            normalize_phone(lead.phone or ""), normalize_phone(lead.phone or ""),
+            url_for("quick_contact_log",lead_id=lead.id),csrf_field(),
+            url_for("quick_contact_log",lead_id=lead.id),csrf_field(),
+            ("""
+            <form method="post" action="{}">{}
+              <h4>Registrar venda</h4><label>Valor vendido (R$)</label><input name="amount" inputmode="decimal" required>
+              <label>Observações</label><textarea name="notes"></textarea><button class="btn btn-primary">Registrar venda no CRM</button>
+            </form>
+            """.format(url_for("register_lead_sale",lead_id=lead.id),csrf_field()) if actor.role==ROLE_COLLABORATOR else "")
+        )
+        return result.replace("</main>", actions + "</main>", 1)
+    app.view_functions["lead_detail"] = lead_detail_with_crm_actions
+
+    return {
+        "AttendancePunch": AttendancePunch,
+        "CompanyTeamPolicy": CompanyTeamPolicy,
+        "LeadSale": LeadSale,
+        "CustomerCharge": CustomerCharge
+    }
