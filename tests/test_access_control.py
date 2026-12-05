@@ -286,6 +286,18 @@ class AccessControlTests(unittest.TestCase):
         self.assertIn("Calculadora de redução de juros".encode(), response.data)
 
 
+
+    def test_master_can_distribute_global_lead_to_one_company(self):
+        self.login_as(self.master)
+        response = self.client.post(
+            f"/leads/{self.lead_a_unassigned.id}/distribuir",
+            data={"company_id": str(self.company_b.id)},
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(self.lead_a_unassigned)
+        self.assertEqual(self.lead_a_unassigned.company_id, self.company_b.id)
+        self.assertIsNone(self.lead_a_unassigned.assigned_user_id)
+
     def test_collaborator_can_claim_only_unassigned_leads_in_own_company(self):
         self.login_as(self.collab_a)
         response = self.client.post(
