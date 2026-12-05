@@ -5906,6 +5906,68 @@ from urllib.parse import quote
 
 
 CONTRACT_TEMPLATES = {
+    "lead_hunter_saas": {
+        "label": "Licença SaaS, acesso à plataforma e gestão de leads — Lead Hunter",
+        "body": """CONTRATO DE LICENÇA DE USO DE SOFTWARE COMO SERVIÇO (SAAS) E GESTÃO DE OPORTUNIDADES
+
+PARTES
+FORNECEDORA: {provider_name}, CNPJ/CPF: {provider_document}, endereço: {provider_address}.
+CLIENTE/CONTRATANTE: {client_name}, CNPJ/CPF: {client_document}, endereço: {client_address}.
+{partner_clause}
+
+1. OBJETO E LICENÇA
+A FORNECEDORA disponibilizará acesso não exclusivo, intransferível e revogável, durante a vigência e nos limites do plano contratado, à plataforma Vértika Lead Hunter, destinada à organização de empresas, campanhas, oportunidades comerciais, atividades de atendimento, indicadores e rotinas de gestão. O escopo efetivo, módulos, limites e serviços adicionais constarão do quadro comercial.
+
+2. PLANO, USUÁRIOS E LIMITES
+Plano: [PREENCHER]. Quantidade de usuários: [PREENCHER]. Limite de leads, campanhas, armazenamento, integrações e recursos: [PREENCHER]. Regras de upgrade, downgrade, excedentes, suspensão e reativação: [PREENCHER]. Credenciais são individuais; o CLIENTE responde por usuários que autorizar e deverá remover acessos de pessoas desligadas.
+
+3. PREÇO, RECORRÊNCIA E PAGAMENTO
+Mensalidade/valor: [PREENCHER]. Vencimento e forma de pagamento: [PREENCHER]. Reajuste, tributos, encargos por atraso, período de teste e condições promocionais: [PREENCHER]. Alterações de plano e preço produzirão efeitos conforme aviso e aceite documentados.
+
+4. DISPONIBILIDADE, SUPORTE E MANUTENÇÃO
+Canais e horário de suporte: [PREENCHER]. Nível de serviço, janelas de manutenção, prazo de resposta e disponibilidade contratada: [PREENCHER]. A FORNECEDORA poderá realizar manutenção e atualizações, comunicando interrupções relevantes quando razoavelmente possível. Serviços de terceiros, internet e dispositivos do CLIENTE estão sujeitos às respectivas condições externas.
+
+5. OBRIGAÇÕES DO CLIENTE E USO PERMITIDO
+O CLIENTE deverá inserir apenas dados obtidos licitamente, manter registros da origem e da base legal, respeitar pedidos de oposição/não contato, informar corretamente os titulares, treinar seus usuários e não utilizar a plataforma para spam, fraude, discriminação, assédio, prospecção ilegal ou envio de comunicações sem fundamento jurídico. O CLIENTE é responsável pela abordagem comercial, ofertas, propostas e contratação com seus próprios clientes.
+
+6. ORIGEM, ATRIBUIÇÃO E QUALIDADE DOS LEADS
+As fontes, critérios de elegibilidade, nichos, regiões, critérios de duplicidade, distribuição, atribuição, atualização e contestação de oportunidades serão descritos no anexo. A plataforma organiza informações e atividades; não garante quantidade mínima, exclusividade, conversão, aprovação de crédito, vendas ou faturamento, salvo compromisso específico e mensurável no quadro comercial.
+
+7. PROTEÇÃO DE DADOS PESSOAIS — LGPD
+As partes definirão os papéis de controlador e operador conforme as decisões e atividades efetivamente realizadas, e documentarão finalidade, categorias de dados, duração, instruções, bases legais, transparência, compartilhamento, atendimento aos titulares, retenção, descarte e responsabilidades. O CLIENTE não deverá inserir dados sem origem lícita ou utilizar consentimento genérico como autorização irrestrita. A FORNECEDORA tratará dados conforme as instruções documentadas do CLIENTE quando atuar como operadora, e comunicará incidentes relevantes sem demora injustificada.
+
+8. SEGURANÇA E CONTROLE DE ACESSO
+A FORNECEDORA adotará medidas técnicas e administrativas proporcionais ao risco e controles de acesso. O CLIENTE deverá manter senhas individuais, limitar permissões, proteger dispositivos e comunicar suspeitas de acesso indevido. Nenhum sistema conectado à internet pode ser garantido como absolutamente imune a incidentes.
+
+9. CONFIDENCIALIDADE
+As partes protegerão dados pessoais, credenciais, informações comerciais, listas de clientes, preços, estratégias e informações técnicas não públicas. O uso será limitado à execução do contrato. A obrigação continuará após o encerramento pelo prazo de [PREENCHER], ressalvadas informações públicas ou divulgações exigidas por lei.
+
+10. PROPRIEDADE INTELECTUAL
+A plataforma, código-fonte, arquitetura, marcas, documentação, melhorias e componentes preexistentes permanecem de seus titulares. O CLIENTE recebe apenas a licença de uso prevista neste instrumento. Dados inseridos pelo CLIENTE permanecem sujeitos aos direitos e obrigações legais aplicáveis, sem transferência de titularidade à FORNECEDORA.
+
+11. EXPORTAÇÃO, RETENÇÃO E ENCERRAMENTO DE DADOS
+Ao término, o CLIENTE poderá solicitar exportação dos dados em formato disponível durante o prazo de [PREENCHER]. Após o período de retenção definido, os dados serão eliminados ou anonimizados, ressalvadas obrigações legais, registros de segurança e cópias de contingência sujeitas a ciclo de expurgo.
+
+12. VIGÊNCIA, RENOVAÇÃO E RESCISÃO
+Início: [PREENCHER]. Vigência e renovação: [PREENCHER]. Aviso prévio, inadimplemento, prazo para correção, suspensão e rescisão: [PREENCHER]. O encerramento não elimina valores vencidos, obrigações de confidencialidade ou deveres legais de proteção de dados.
+
+13. RESPONSABILIDADE
+Cada parte responderá por suas próprias obrigações, atos, usuários e descumprimentos. Limites de responsabilidade, exclusões, indenizações e exceções legais deverão ser negociados no quadro comercial e revisados juridicamente, sem afastar responsabilidades inderrogáveis.
+
+14. DISPOSIÇÕES GERAIS E FORO
+Alterações deverão ser registradas por escrito. Foro: [PREENCHER CIDADE/UF], respeitadas as regras legais de competência e proteção do consumidor, quando aplicáveis.
+
+ANEXO COMERCIAL E OPERACIONAL
+Plano e módulos contratados: [PREENCHER]
+Quantidade de usuários e limites: [PREENCHER]
+Nichos, regiões e fontes de leads: [PREENCHER]
+Critérios de lead válido e duplicidade: [PREENCHER]
+Preço, recorrência, vencimentos e pagamento: [PREENCHER]
+Suporte, horários e níveis de serviço: [PREENCHER]
+Prazo, renovação e cancelamento: [PREENCHER]
+Instruções de tratamento de dados e canal do encarregado: [PREENCHER]
+""",
+    },
     "technology_services": {
         "label": "Prestação de serviços de tecnologia, sistemas e automação",
         "body": """CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE TECNOLOGIA
