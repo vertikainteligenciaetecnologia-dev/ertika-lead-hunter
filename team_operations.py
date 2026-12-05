@@ -616,15 +616,6 @@ def register_team_operations(
         if not actor:
             return result
         html = str(result)
-        if actor.role == ROLE_MASTER:
-            lead = db.session.get(Lead, lead_id)
-            if lead:
-                distribution = "<div class='panel'><h3>Distribuição do lead</h3><p>Empresa vinculada: {}</p><a class='btn btn-primary' href='{}'>Distribuir / transferir para empresa</a></div>".format(
-                    __import__("html").escape(str(lead.company_id or "Ainda não distribuído")),
-                    url_for("distribute_global_lead", lead_id=lead.id)
-                )
-                return html.replace("</main>", distribution + "</main>", 1)
-            return result
         if actor.role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
             return result
         if actor.role == ROLE_ADMIN:
@@ -676,7 +667,18 @@ def register_team_operations(
             return original_result
         result = str(original_result)
         actor = current_user()
-        if not actor or actor.role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
+        if not actor:
+            return result
+        if actor.role == ROLE_MASTER:
+            lead = db.session.get(Lead, lead_id)
+            if lead:
+                distribution = "<div class='panel'><h3>Distribuição do lead</h3><p>Empresa vinculada: {}</p><a class='btn btn-primary' href='{}'>Distribuir / transferir para empresa</a></div>".format(
+                    __import__("html").escape(str(lead.company_id or "Ainda não distribuído")),
+                    url_for("distribute_global_lead", lead_id=lead.id)
+                )
+                return result.replace("</main>", distribution + "</main>", 1)
+            return result
+        if actor.role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
             return result
         lead = db.session.get(Lead, lead_id)
         if not lead or (actor.role == ROLE_ADMIN and lead.company_id != actor.company_id):
