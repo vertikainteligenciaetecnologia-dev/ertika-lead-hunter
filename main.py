@@ -1170,7 +1170,8 @@ def navigation_items(user):
             ("Captação por intenção", "master_intent_capture"),
             ("Integrações", "integrations"),
             ("Auditoria", "audit_page"),
-            ("Editar planos", "manage_pricing_plans")
+            ("Editar planos", "manage_pricing_plans"),
+            ("Dados da Vértika", "master_vertika_profile")
         ]
 
     elif user.role == ROLE_ADMIN:
@@ -5100,6 +5101,24 @@ def help_center():
     </script>
     """.format(url=url_for("help_center"), calculator_url=url_for("interest_calculator"),
                q=html.escape(term), options=options, count=len(items), cards=cards)
+    profile = get_master_vertika_profile()
+    phone_digits = re.sub(r"\\D", "", profile.get("phone", ""))
+    support_link = "https://wa.me/" + phone_digits if phone_digits else "#"
+    support_panel = """
+    <div class="panel" id="central-support">
+      <h3>Central de atendimento Vértika</h3>
+      <p>Precisa falar com nossa equipe?</p>
+      <p><b>Telefone / WhatsApp:</b> {phone}</p>
+      <p><b>E-mail:</b> {email}</p>
+      <a class="btn btn-primary" href="{whatsapp}" target="_blank" rel="noopener">Conversar pelo WhatsApp</a>
+      <a class="btn btn-light" href="mailto:{email}">Enviar e-mail</a>
+    </div>
+    """.format(
+        phone=html.escape(profile.get("phone", "")),
+        email=html.escape(profile.get("email", "")),
+        whatsapp=html.escape(support_link, quote=True)
+    )
+    content += support_panel
     return page("Central de Ajuda", content, user)
 
 
@@ -6096,14 +6115,17 @@ def create_contract_v2():
         client_name = clean_text(request.form.get("client_name"), 180) or tenant.name
         client_document = cnpj_digits(request.form.get("client_document")) or clean_text(request.form.get("client_document"), 30)
         client_email = normalize_email(request.form.get("client_email")) or None
-        provider_name = clean_text(request.form.get("provider_name"), 180) or "Vértika Inteligência & Tecnologia"
+        profile = get_master_vertika_profile()
+        provider_name = clean_text(request.form.get("provider_name"), 180) or profile.get("legal_name") or profile.get("brand_name")
         provider_document = (
             clean_text(request.form.get("provider_document"), 30)
             or cnpj_digits(os.getenv("VERTIKA_CNPJ", ""))
+            or cnpj_digits(profile.get("cnpj", ""))
         )
         provider_address = (
             clean_text(request.form.get("provider_address"), 300)
             or clean_text(os.getenv("VERTIKA_ADDRESS", ""), 300)
+            or clean_text(profile.get("address", ""), 300)
         )
         partner_name = clean_text(request.form.get("partner_name"), 180)
         partner_document = clean_text(request.form.get("partner_document"), 30)
@@ -6267,9 +6289,9 @@ def create_contract_v2():
         <label>Endereço</label><input id="contract-client-address" name="client_address" maxlength="300">
         <div class="grid"><div><label>E-mail para envio</label><input id="contract-client-email" type="email" name="client_email"></div><div><label>Telefone / WhatsApp</label><input id="contract-client-phone" name="client_phone" maxlength="40"></div></div>
         <h3>Contratada — Vértika</h3>
-        <label>Nome empresarial / marca *</label><input name="provider_name" value="Vértika Inteligência & Tecnologia" maxlength="180">
+        <label>Razão social / titular que assina pela Vértika *</label><input name="provider_name" value="Vértika Inteligência & Tecnologia" maxlength="180">
         <label>CNPJ/CPF da pessoa jurídica signatária *</label><input name="provider_document" maxlength="30" required>
-        <label>Endereço</label><input name="provider_address" maxlength="300">
+        <label>Endereço cadastral</label><input name="provider_address" maxlength="300">
         <h3>Segunda empresa signatária (opcional)</h3>
         <p class="muted">Use somente se a segunda empresa for efetivamente parte do contrato. Nome comercial isolado não substitui razão social e CNPJ.</p>
         <label>Razão social / nome</label><input name="partner_name" maxlength="180">
@@ -6312,6 +6334,21 @@ def create_contract_v2():
         'name="provider_address" maxlength="300" value="'
         + html.escape(clean_text(os.getenv("VERTIKA_ADDRESS", ""), 300), quote=True)
         + '"'
+    )
+    profile = get_master_vertika_profile()
+    content = content.replace(
+        'value="Vértika Inteligência & Tecnologia"',
+        'value="' + html.escape(profile.get("legal_name", ""), quote=True) + '"'
+    )
+    content = content.replace(
+        '<input name="provider_document" maxlength="30" required>',
+        '<input name="provider_document" maxlength="30" required value="' +
+        html.escape(profile.get("cnpj", ""), quote=True) + '">'
+    )
+    content = content.replace(
+        '<input name="provider_address" maxlength="300">',
+        '<input name="provider_address" maxlength="300" value="' +
+        html.escape(profile.get("address", ""), quote=True) + '">'
     )
     return page("Novo contrato", content, actor)
 
@@ -7026,6 +7063,12 @@ from meta_lead_ads import register_meta_lead_ads
 register_meta_lead_ads(
     app, db, Campaign, Lead, clean_text, normalize_phone, normalize_email,
     utc_now, audit, current_user, roles_required, ROLE_MASTER, page, csrf_field
+)
+
+from vertika_profile import register_vertika_profile
+get_master_vertika_profile = register_vertika_profile(
+    app, db, current_user, roles_required, ROLE_MASTER, page, csrf_field,
+    audit, utc_now
 )
 
 
