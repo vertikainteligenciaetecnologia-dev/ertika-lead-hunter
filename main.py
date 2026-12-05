@@ -3374,7 +3374,7 @@ def create_company():
     </div>
     <script>
     async function lookupCompanyCnpj() {
-      const cnpj = document.getElementById("company-cnpj").value.replace(/\D/g, "");
+      const cnpj = document.getElementById("company-cnpj").value.replace(/\\D/g, "");
       const feedback = document.getElementById("cnpj-feedback");
       feedback.textContent = "Consultando cadastro...";
       try {
