@@ -426,7 +426,7 @@ class AccessControlTests(unittest.TestCase):
             data={
                 "_csrf_token": token,
                 "name": "Empresa Nova",
-                "document": "12345678000199",
+                "document": "00000000000191",
                 "monthly_fee": "500,00",
                 "lead_limit": "50",
             },
@@ -1375,6 +1375,24 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["name"], "Empresa Alfanumérica Ltda.")
         self.assertEqual(response.get_json()["cnpj"], "12ABC34501DE35")
+
+
+    def test_master_company_creation_rejects_invalid_cnpj(self):
+        self.login_as(self.master)
+        page = self.client.get("/empresas/nova")
+        token = self.csrf_from(page)
+        response = self.client.post("/empresas/nova", data={
+            "_csrf_token": token,
+            "name": "Empresa com CNPJ inválido",
+            "document": "11111111111111",
+            "monthly_fee": "0",
+            "lead_limit": "10",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            hunter.Company.query.filter_by(name="Empresa com CNPJ inválido").count(),
+            0,
+        )
 
 if __name__ == "__main__":
     unittest.main()
