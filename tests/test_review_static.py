@@ -79,5 +79,18 @@ class ReviewStaticChecks(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
 
+    def test_meta_webhook_returns_retryable_status_on_ingestion_errors(self):
+        source = (ROOT / "meta_lead_ads.py").read_text(encoding="utf-8")
+        self.assertIn("had_errors = False", source)
+        self.assertIn("had_errors = True", source)
+        self.assertIn("503 if had_errors else 200", source)
+
+    def test_meta_sharing_consent_requires_and_records_its_own_text(self):
+        source = (ROOT / "meta_lead_ads.py").read_text(encoding="utf-8")
+        self.assertIn('config.get("meta_share_consent_text")', source)
+        self.assertIn('request.form.get("share_consent_text")', source)
+        self.assertIn('"\\\\nCompartilhamento: "', source)
+
+
 if __name__ == "__main__":
     unittest.main()
