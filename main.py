@@ -4785,6 +4785,10 @@ def public_campaign_capture(campaign_id):
     if not campaign or campaign.status != "Ativa":
         return "Esta campanha não está recebendo solicitações no momento.", 404
 
+    finance_terms = ("juros", "financiamento", "empréstimo", "emprestimo", "consignado", "crédito", "credito")
+    campaign_context = ((campaign.segment or "") + " " + (campaign.offer or "")).lower()
+    is_finance_campaign = any(term in campaign_context for term in finance_terms)
+
     if request.method == "POST":
         name = clean_text(request.form.get("name"), 180)
         phone = normalize_phone(request.form.get("phone"))
@@ -4792,10 +4796,15 @@ def public_campaign_capture(campaign_id):
         city = clean_text(request.form.get("city"), 120)
         state = clean_text(request.form.get("state"), 80)
         need = clean_text(request.form.get("need"), 1000)
+        finance_modality = clean_text(request.form.get("finance_modality"), 80)
+        financial_institution = clean_text(request.form.get("financial_institution"), 160)
+        contract_type = clean_text(request.form.get("contract_type"), 100)
+        installment_value = clean_text(request.form.get("installment_value"), 40)
+        outstanding_balance = clean_text(request.form.get("outstanding_balance"), 40)
         consent_contact = request.form.get("consent_contact") == "yes"
         consent_share = request.form.get("consent_share") == "yes"
-        if not name or len(phone) < 10 or not consent_contact:
-            flash("Informe nome, telefone válido e autorização para responder à sua solicitação.", "warning")
+        if not name or len(phone) < 10 or not consent_contact or (is_finance_campaign and not finance_modality):
+            flash("Informe nome, telefone válido, modalidade quando aplicável e autorização para contato.", "warning")
         else:
             duplicate = Lead.query.filter_by(phone=phone, campaign_id=campaign.id).first()
             if duplicate:
@@ -4811,14 +4820,24 @@ def public_campaign_capture(campaign_id):
                         "para atendimento desta solicitação."
                     )
                 score = 30 + 25 + 15 + (10 if email else 0) + (20 if need else 0)
+                qualification = {
+                    "necessidade": need,
+                    "modalidade_financeira": finance_modality if is_finance_campaign else None,
+                    "instituicao_financeira": financial_institution if is_finance_campaign else None,
+                    "tipo_contrato": contract_type if is_finance_campaign else None,
+                    "valor_parcela": installment_value if is_finance_campaign else None,
+                    "saldo_devedor": outstanding_balance if is_finance_campaign else None,
+                }
                 lead = Lead(
                     company_id=campaign.company_id,
                     assigned_user_id=None,
                     name=name, phone=phone, email=email,
                     state=state or None, city=city or None,
-                    modality=campaign.offer, campaign_id=campaign.id,
-                    vertical=campaign.segment, source="Formulário público da campanha",
-                    qualification_data=json.dumps({"necessidade": need}, ensure_ascii=False),
+                    modality=finance_modality if is_finance_campaign else campaign.segment,
+                    campaign_id=campaign.id,
+                    vertical=campaign.segment,
+                    source=("Formulário de juros e financiamentos" if is_finance_campaign else "Formulário de prospecção multissetorial"),
+                    qualification_data=json.dumps(qualification, ensure_ascii=False),
                     quality_score=min(100, score),
                     status="Novo", consent_contact=True,
                     consent_share=consent_share,
@@ -4854,7 +4873,26 @@ def public_campaign_capture(campaign_id):
         <div><label>E-mail</label><input name="email" type="email" maxlength="180"></div></div>
         <div class="grid"><div><label>Cidade</label><input name="city" maxlength="120"></div>
         <div><label>Estado</label><input name="state" maxlength="80"></div></div>
-        <label>Conte um pouco sobre o que precisa</label><textarea name="need" maxlength="1000"></textarea>
+        {% if is_finance_campaign %}
+          <h3>Informações sobre juros e financiamento</h3>
+          <label>Modalidade *</label><select name="finance_modality" required>
+            <option value="">Selecione a modalidade</option>
+            <option>Veículo</option><option>Imóvel</option><option>Empréstimo pessoal</option>
+            <option>Consignado</option><option>Empresarial</option><option>Outro</option>
+          </select>
+          <label>Banco ou financeira</label><input name="financial_institution" maxlength="160">
+          <label>Tipo de contrato</label><select name="contract_type">
+            <option value="">Selecione (opcional)</option><option>Financiamento</option>
+            <option>Empréstimo</option><option>Consignado</option><option>Renegociação</option>
+            <option>Portabilidade</option><option>Outro / Não sei</option>
+          </select>
+          <div class="grid"><div><label>Valor aproximado da parcela (R$)</label><input name="installment_value" maxlength="40" placeholder="Ex.: 850,00"></div>
+          <div><label>Saldo devedor aproximado (R$)</label><input name="outstanding_balance" maxlength="40" placeholder="Ex.: 25.000,00"></div></div>
+          <label>Conte um pouco sobre o contrato ou a situação</label><textarea name="need" maxlength="1000"></textarea>
+        {% else %}
+          <label>Produto, serviço ou necessidade de interesse</label>
+          <textarea name="need" maxlength="1000" placeholder="Conte o que procura ou precisa dentro deste segmento."></textarea>
+        {% endif %}
         <label class="consent"><input type="checkbox" name="consent_contact" value="yes" required>
           <span>Autorizo a equipe responsável por esta campanha a entrar em contato para responder à minha solicitação. *</span></label>
         <label class="consent"><input type="checkbox" name="consent_share" value="yes">
@@ -4862,8 +4900,7 @@ def public_campaign_capture(campaign_id):
         <button class="btn btn-primary" type="submit">Enviar solicitação</button>
       </form>
     </div></main></body></html>
-    """, campaign=campaign, style=STYLE, csrf=csrf_field())
-
+    """, campaign=campaign, style=STYLE, csrf=csrf_field(), is_finance_campaign=is_finance_campaign)
 
 @app.route("/campanhas/<int:campaign_id>/alternar", methods=["POST"])
 @login_required
