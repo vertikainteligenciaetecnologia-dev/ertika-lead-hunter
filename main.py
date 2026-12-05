@@ -3236,6 +3236,9 @@ def create_company():
 
         document_raw = clean_text(request.form.get("document"), 30)
         document = cnpj_digits(document_raw) or None
+        if document and not valid_cnpj(document):
+            flash("CNPJ inválido. Confira os 14 caracteres e os dígitos verificadores.", "warning")
+            return redirect(url_for("create_company"))
         monthly_fee = money_value(request.form.get("monthly_fee"))
         lead_limit = safe_int(request.form.get("lead_limit"), 100)
 
