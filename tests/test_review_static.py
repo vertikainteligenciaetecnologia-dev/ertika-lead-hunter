@@ -173,6 +173,13 @@ class ReviewStaticChecks(unittest.TestCase):
         self.assertIn("Formulário de prospecção empresarial — outros nichos", operations)
         self.assertIn("Formulário exclusivo — juros e financiamentos", source)
 
+    def test_password_visibility_is_available_in_all_user_password_forms(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        for field_id in ("login-password", "new-password", "confirm-new-password", "initial-password"):
+            with self.subTest(field=field_id):
+                self.assertIn(field_id, source)
+        self.assertIn("togglePassword", source)
+
 
 if __name__ == "__main__":
     unittest.main()
