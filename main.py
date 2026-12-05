@@ -6504,7 +6504,7 @@ DEFAULT_PRICING_PLANS = [
         "max_campaigns": 1,
         "sort_order": 1,
         "features": [
-            "Até 20 leads captados por mês",
+            "Até 20 leads distribuídos por mês",
             "1 campanha ativa",
             "Até 2 usuários",
             "Funil de atendimento e histórico",
@@ -6525,7 +6525,7 @@ DEFAULT_PRICING_PLANS = [
         "max_campaigns": 3,
         "sort_order": 2,
         "features": [
-            "Até 60 leads captados por mês",
+            "Até 60 leads distribuídos por mês",
             "Até 3 campanhas ativas",
             "Até 5 usuários",
             "Tudo do Básico",
@@ -6547,7 +6547,7 @@ DEFAULT_PRICING_PLANS = [
         "max_campaigns": 10,
         "sort_order": 3,
         "features": [
-            "Até 150 leads captados por mês",
+            "Até 150 leads distribuídos por mês",
             "Até 10 campanhas ativas",
             "Até 15 usuários",
             "Tudo do Intermediário",
@@ -6674,7 +6674,7 @@ def pricing_plans():
         <div class="panel" style="min-width:240px;flex:1">
           <h2>{name}</h2><p>{description}</p>
           <div style="font-size:28px;font-weight:800">{price}<small>/mês</small></div>
-          <p>{included} leads gerenciados/mês · {extra} por lead adicional captado</p>
+          <p>Até {included} leads distribuídos/mês · {extra} por lead adicional captado</p>
           <ul>{features}</ul>
           <details><summary>Preços de leads por categoria</summary><table>{lead_prices}</table></details>
           {button}
@@ -6870,7 +6870,7 @@ def start_plan_checkout(plan_id):
         },
         "subscription": {
             "cycle": "MONTHLY",
-            "nextDueDate": (utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+            "nextDueDate": (utc_now() + timedelta(days=1)).strftime("%Y-%m-%d") + " 10:00:00"
         }
     }
     payload["customerData"] = {
