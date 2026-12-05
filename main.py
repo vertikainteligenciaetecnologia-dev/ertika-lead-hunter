@@ -4876,45 +4876,45 @@ def help_center():
       <p class="muted">Ao pedir suporte, informe seu nome, empresa, módulo, horário aproximado e mensagem de erro. Nunca envie senha, token de integração ou código de recuperação.</p>
     </div>
     <script>
-    (function () {
+    (function () {{
       var form = document.getElementById("hunterAssistantForm");
       if (!form) return;
       var input = document.getElementById("hunterAssistantQuestion");
       var output = document.getElementById("hunterAssistantAnswer");
       var articles = Array.prototype.slice.call(document.querySelectorAll(".help-article"));
-      form.addEventListener("submit", function (event) {
+      form.addEventListener("submit", function (event) {{
         event.preventDefault();
         var question = (input.value || "").toLocaleLowerCase("pt-BR").trim();
-        var words = question.split(/[^a-z0-9áéíóúãõâêôç]+/i).filter(function (w) { return w.length > 2; });
-        var matches = articles.map(function (article) {
+        var words = question.split(/[^a-z0-9áéíóúãõâêôç]+/i).filter(function (w) {{ return w.length > 2; }});
+        var matches = articles.map(function (article) {{
           var text = article.textContent.toLocaleLowerCase("pt-BR");
-          var score = words.reduce(function (sum, word) { return sum + (text.indexOf(word) >= 0 ? 1 : 0); }, 0);
-          return {article: article, score: score};
-        }).filter(function (item) { return item.score > 0; })
-          .sort(function (a, b) { return b.score - a.score; }).slice(0, 3);
+          var score = words.reduce(function (sum, word) {{ return sum + (text.indexOf(word) >= 0 ? 1 : 0); }}, 0);
+          return {{article: article, score: score}};
+        }}).filter(function (item) {{ return item.score > 0; }})
+          .sort(function (a, b) {{ return b.score - a.score; }}).slice(0, 3);
         output.replaceChildren();
         var heading = document.createElement("b");
         heading.textContent = matches.length ? "Encontrei estas orientações:" : "Não encontrei um artigo com esses termos.";
         output.appendChild(heading);
-        if (matches.length) {
+        if (matches.length) {{
           var list = document.createElement("ul");
-          matches.forEach(function (item) {
+          matches.forEach(function (item) {{
             var li = document.createElement("li");
             var title = document.createElement("b");
             title.textContent = item.article.querySelector("summary") ? item.article.querySelector("summary").textContent.trim() : "Orientação";
             var excerpt = document.createElement("p");
             excerpt.textContent = item.article.querySelector("p") ? item.article.querySelector("p").textContent.slice(0, 420) : "";
             li.appendChild(title); li.appendChild(excerpt); list.appendChild(li);
-          });
+          }});
           output.appendChild(list);
-        } else {
+        }} else {{
           var help = document.createElement("p");
           help.textContent = "Tente palavras como campanha, webhook, senha, colaborador, consentimento ou calculadora. Se precisar, fale com a Central pelos contatos abaixo.";
           output.appendChild(help);
-        }
+        }}
         output.hidden = false;
-      });
-    })();
+      }});
+    }})();
     </script>
     """.format(url=url_for("help_center"), calculator_url=url_for("interest_calculator"),
                q=html.escape(term), options=options, count=len(items), cards=cards)
