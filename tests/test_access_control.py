@@ -1,4 +1,6 @@
 import hashlib
+import hmac
+import json
 import io
 import os
 import re
@@ -1636,6 +1638,151 @@ class AccessControlTests(unittest.TestCase):
                 os.environ.pop("VERTIKA_ADDRESS", None)
             else:
                 os.environ["VERTIKA_ADDRESS"] = old_address
+
+
+    def test_master_can_save_company_profile_and_help_center_uses_normalized_contact(self):
+        self.login_as(self.master)
+        page = self.client.get("/master/dados-vertika")
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        response = self.client.post("/master/dados-vertika", data={
+            "_csrf_token": token,
+            "brand_name": "Vértika Inteligência & Tecnologia",
+            "legal_name": "Razão Social de Teste LTDA",
+            "registered_trade_name": "Vértika",
+            "cnpj": "51.124.566/0001-66",
+            "responsible_name": "Responsável de Teste",
+            "address": "Rua de Teste, 100, São Paulo/SP",
+            "phone": "+55 (11) 94894-4355",
+            "email": "suporte@vertika.test",
+        })
+        self.assertEqual(response.status_code, 302)
+        with hunter.db.engine.connect() as connection:
+            cnpj = connection.exec_driver_sql(
+                "SELECT setting_value FROM master_company_profile WHERE setting_key = 'cnpj'"
+            ).scalar_one()
+        self.assertEqual(cnpj, "51.124.566/0001-66")
+        help_page = self.client.get("/ajuda")
+        self.assertEqual(help_page.status_code, 200)
+        self.assertIn(b"suporte@vertika.test", help_page.data)
+        self.assertIn(b"wa.me/5511948944355", help_page.data)
+
+    def test_company_admin_cannot_edit_master_company_profile(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/master/dados-vertika")
+        self.assertEqual(response.status_code, 403)
+
+    def test_meta_webhook_preserves_campaign_profile_and_routes_only_with_share_consent(self):
+        campaign = hunter.Campaign(
+            company_id=None,
+            name="Meta Lead Ads — teste",
+            segment="Redução de juros",
+            offer="Atendimento de interesse declarado",
+            description="Campanha de teste isolado",
+            target_profile=json.dumps({
+                "kind": "VH_INTENT_CAPTURE",
+                "provider": "Meta Lead Ads",
+                "target_count": 50,
+                "captured_count": 0,
+            }),
+            qualification_questions="{}",
+            status="Ativa",
+            created_by=self.master.id,
+        )
+        rule = hunter.RoutingRule(
+            name="Rota teste",
+            company_id=self.company_a.id,
+            active=True,
+            priority=1,
+        )
+        hunter.db.session.add_all([campaign, rule])
+        hunter.db.session.commit()
+        self.login_as(self.master)
+        page = self.client.get(
+            f"/master/captacao-intencao/{campaign.id}/configurar-meta"
+        )
+        self.assertEqual(page.status_code, 200)
+        token = self.csrf_from(page)
+        saved = self.client.post(
+            f"/master/captacao-intencao/{campaign.id}/configurar-meta",
+            data={
+                "_csrf_token": token,
+                "form_id": "form-test-01",
+                "consent_field": "allow_contact",
+                "consent_text": "Autorizo contato da empresa sobre minha solicitação.",
+                "share_field": "allow_share",
+            },
+        )
+        self.assertEqual(saved.status_code, 302)
+        remote_lead = {
+            "id": "meta-lead-test-01",
+            "form_id": "form-test-01",
+            "created_time": "2026-12-05T10:00:00+0000",
+            "field_data": [
+                {"name": "full_name", "values": ["Pessoa Teste"]},
+                {"name": "phone_number", "values": ["11999998888"]},
+                {"name": "allow_contact", "values": ["yes"]},
+                {"name": "allow_share", "values": ["yes"]},
+            ],
+        }
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps(remote_lead).encode("utf-8")
+
+        old_secret = os.environ.get("META_APP_SECRET")
+        old_token = os.environ.get("META_PAGE_ACCESS_TOKEN")
+        os.environ["META_APP_SECRET"] = "meta-test-secret"
+        os.environ["META_PAGE_ACCESS_TOKEN"] = "meta-test-page-token"
+        raw = json.dumps({
+            "object": "page",
+            "entry": [{
+                "id": "page-test-01",
+                "changes": [{
+                    "field": "leadgen",
+                    "value": {"leadgen_id": "meta-lead-test-01"},
+                }],
+            }],
+        }).encode("utf-8")
+        signature = "sha256=" + hmac.new(
+            b"meta-test-secret", raw, hashlib.sha256
+        ).hexdigest()
+        try:
+            with patch("meta_lead_ads.urllib.request.urlopen", return_value=FakeResponse()):
+                response = self.client.post(
+                    "/webhooks/meta/leadgen",
+                    data=raw,
+                    content_type="application/json",
+                    headers={"X-Hub-Signature-256": signature},
+                )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["results"], ["created"])
+            hunter.db.session.refresh(campaign)
+            stored_profile = json.loads(campaign.target_profile)
+            stored_config = json.loads(campaign.qualification_questions)
+            self.assertEqual(stored_profile["kind"], "VH_INTENT_CAPTURE")
+            self.assertEqual(stored_profile["provider"], "Meta Lead Ads")
+            self.assertEqual(stored_profile["captured_count"], 1)
+            self.assertEqual(stored_config["meta_form_id"], "form-test-01")
+            imported = hunter.Lead.query.filter_by(
+                external_lead_id="meta-lead-test-01"
+            ).one()
+            self.assertTrue(imported.consent_contact)
+            self.assertTrue(imported.consent_share)
+            self.assertEqual(imported.company_id, self.company_a.id)
+        finally:
+            if old_secret is None:
+                os.environ.pop("META_APP_SECRET", None)
+            else:
+                os.environ["META_APP_SECRET"] = old_secret
+            if old_token is None:
+                os.environ.pop("META_PAGE_ACCESS_TOKEN", None)
+            else:
+                os.environ["META_PAGE_ACCESS_TOKEN"] = old_token
 
 if __name__ == "__main__":
     unittest.main()
