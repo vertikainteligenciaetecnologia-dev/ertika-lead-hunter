@@ -291,6 +291,7 @@ class AccessControlTests(unittest.TestCase):
     def test_multisector_business_form_requires_contact_consent_and_records_segment(self):
         page = self.client.get("/")
         token = self.csrf_from(page)
+        before_count = hunter.Lead.query.count()
         data = {
             "_csrf_token": token,
             "name": "Marina Contato",
@@ -305,12 +306,13 @@ class AccessControlTests(unittest.TestCase):
         }
         response = self.client.post("/captura-empresarial", data=data)
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(hunter.Lead.query.count(), 0)
+        self.assertEqual(hunter.Lead.query.count(), before_count)
 
         data["consent_contact"] = "yes"
         response = self.client.post("/captura-empresarial", data=data)
         self.assertEqual(response.status_code, 302)
-        lead = hunter.Lead.query.one()
+        self.assertEqual(hunter.Lead.query.count(), before_count + 1)
+        lead = hunter.Lead.query.filter_by(phone="11987654321").one()
         self.assertIsNone(lead.company_id)
         self.assertEqual(lead.source, "Formulário de prospecção empresarial")
         self.assertEqual(lead.modality, "Comércio e varejo")
