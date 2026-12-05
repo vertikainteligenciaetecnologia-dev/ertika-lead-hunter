@@ -10,7 +10,12 @@ import urllib.error
 
 USER_AGENT = "VertikaLeadHunter/1.0 (OpenStreetMap public-data integration)"
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_URLS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+]
+PHOTON_URL = "https://photon.komoot.io/api/"
 
 CATEGORY_TAGS = {
     "restaurante": ('amenity', 'restaurant'),
@@ -37,21 +42,34 @@ def _get_json(url, timeout=30):
         with urllib.request.urlopen(req, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:300]
-        raise RuntimeError("OpenStreetMap respondeu HTTP {}. Tente novamente mais tarde.".format(exc.code)) from exc
+        raise RuntimeError("OpenStreetMap respondeu HTTP {}.".format(exc.code)) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise RuntimeError("Não foi possível conectar ao OpenStreetMap agora. Tente novamente mais tarde.") from exc
+        raise RuntimeError("Não foi possível conectar ao serviço de mapas.") from exc
 
 def _geocode(city, state):
     query = ", ".join(x for x in (city, state, "Brasil") if x)
     url = NOMINATIM_URL + "?" + urllib.parse.urlencode({
         "q": query, "format": "jsonv2", "limit": 1, "countrycodes": "br"
     })
-    rows = _get_json(url, timeout=20)
-    if not rows:
-        raise RuntimeError("Não encontrei essa cidade/região no OpenStreetMap. Confira o nome e a UF.")
-    row = rows[0]
-    return float(row["lat"]), float(row["lon"])
+    try:
+        rows = _get_json(url, timeout=15)
+        if rows:
+            row = rows[0]
+            return float(row["lat"]), float(row["lon"])
+    except RuntimeError:
+        pass
+
+    photon_url = PHOTON_URL + "?" + urllib.parse.urlencode({"q": query, "limit": 1, "lang": "pt"})
+    try:
+        result = _get_json(photon_url, timeout=15)
+        features = result.get("features") or []
+        if features:
+            coordinates = features[0].get("geometry", {}).get("coordinates") or []
+            if len(coordinates) >= 2:
+                return float(coordinates[1]), float(coordinates[0])
+    except RuntimeError:
+        pass
+    raise RuntimeError("Não foi possível localizar essa cidade nos serviços de mapas agora. Tente novamente mais tarde.")
 
 def search_osm(category, city, state="", limit=100):
     """Retorna estabelecimentos OSM próximos ao centro da cidade informada."""
@@ -93,13 +111,27 @@ def search_osm(category, city, state="", limit=100):
         "Content-Type": "application/x-www-form-urlencoded",
         "Accept": "application/json"
     }, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=40) as response:
-            data = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError("O servidor público de mapas está limitando consultas no momento. Aguarde um pouco e tente novamente.") from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
-        raise RuntimeError("Não foi possível consultar a base pública de mapas agora.") from exc
+    data = None
+    last_error = None
+    for endpoint in OVERPASS_URLS:
+        fallback_req = urllib.request.Request(endpoint, data=body, headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json"
+        }, method="POST")
+        try:
+            with urllib.request.urlopen(fallback_req, timeout=30) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            last_error = "HTTP {}".format(exc.code)
+        except (urllib.error.URLError, TimeoutError):
+            last_error = "falha de conexão"
+    if data is None:
+        raise RuntimeError(
+            "As fontes públicas de mapas estão temporariamente indisponíveis ({}). "
+            "Aguarde alguns minutos antes de tentar novamente.".format(last_error or "sem resposta")
+        )
 
     results = []
     seen = set()
