@@ -213,14 +213,15 @@ class AccessControlTests(unittest.TestCase):
         with self.client.session_transaction() as sess:
             self.assertNotIn("uid", sess)
 
-    def test_login_renders_three_visible_mobile_role_choices(self):
+    def test_login_uses_compact_profile_dropdown(self):
         response = self.client.get("/login")
         self.assertEqual(response.status_code, 200)
         page = response.get_data(as_text=True)
-        self.assertIn('type="radio" name="role" value="MASTER"', page)
-        self.assertIn('type="radio" name="role" value="COMPANY_ADMIN"', page)
-        self.assertIn('type="radio" name="role" value="COLLABORATOR"', page)
-        self.assertNotIn('<select name="role"', page)
+        self.assertIn('<select id="login-role" name="role" required>', page)
+        self.assertIn('<option value="MASTER"', page)
+        self.assertIn('<option value="COMPANY_ADMIN"', page)
+        self.assertIn('<option value="COLLABORATOR"', page)
+        self.assertNotIn('type="radio" name="role"', page)
 
     def test_login_rejects_missing_role(self):
         page = self.client.get("/login")
