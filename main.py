@@ -6070,6 +6070,16 @@ def create_contract_v2():
             db.session.commit()
         share_text = "Olá! Segue o contrato para conferência e assinatura eletrônica: " + public_url
         whatsapp_url = "https://wa.me/?text=" + quote(share_text)
+        mailto_url = (
+            "mailto:" + quote(client_email)
+            + "?subject=" + quote("Contrato para assinatura — " + title)
+            + "&body=" + quote(share_text)
+            if client_email else ""
+        )
+        email_link = (
+            '<a class="btn btn-light" href="' + html.escape(mailto_url, quote=True) + '">Preparar e-mail</a>'
+            if mailto_url else ""
+        )
         share_content = """
         <div class="panel">
           <h3>Contrato criado — link de assinatura</h3>
@@ -6077,6 +6087,7 @@ def create_contract_v2():
           <input id="signature-link" readonly value="{link}">
           <button class="btn btn-primary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('signature-link').value)">Copiar link</button>
           <a class="btn btn-light" href="{whatsapp}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a>
+          {email_link}
           {email_status}
           <p class="muted">O link só é exibido nesta tela por segurança. Se precisar compartilhar novamente, gere outro na página do contrato; o link anterior será invalidado.</p>
           <a class="btn btn-light" href="{detail}">Abrir contrato e acompanhar assinaturas</a>
@@ -6084,6 +6095,7 @@ def create_contract_v2():
         """.format(
             link=html.escape(public_url, quote=True),
             whatsapp=html.escape(whatsapp_url, quote=True),
+            email_link=email_link,
             email_status=(
                 '<p class="flash success">E-mail enviado ao signatário.</p>'
                 if email_sent else
