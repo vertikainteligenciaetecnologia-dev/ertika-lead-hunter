@@ -19,6 +19,8 @@ As migrações abaixo devem ser aplicadas em uma cópia de homologação criada 
 4. `migrations/20261205_master_company_profile.sql` — cria o cadastro institucional da Vértika.
 5. `migrations/20261205_pricing_and_asaas_billing.sql` — cria planos, pedidos de assinatura e eventos de cobrança.
 6. `migrations/20261205_campaign_foreign_keys.sql` — adiciona e valida as chaves estrangeiras entre leads, fontes e campanhas.
+- `20261205_team_operations.sql` — tabelas de ponto, vendas e cobranças de clientes por empresa.
+- `20261205_subscription_payment_method.sql` — registra a forma de pagamento escolhida na contratação de plano.
 
 Depois de cada execução, conferir o resultado e interromper a sequência se houver erro. As migrations são aditivas e idempotentes, mas isso não substitui backup nem teste de aplicação.
 
