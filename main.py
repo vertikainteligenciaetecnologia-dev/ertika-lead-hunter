@@ -6752,7 +6752,7 @@ def pricing_plans():
     <div class="panel">
       <h2>Planos Vértika Lead Hunter</h2>
       <p>Escolha o plano adequado ao volume da sua operação. O pagamento é processado em ambiente seguro do Asaas, com Pix ou cartão de crédito.</p>
-      <p><b>Importante:</b> os leads incluídos são oportunidades captadas e registradas no sistema; não representam promessa de vendas, exclusividade ou quantidade garantida de contatos qualificados. Verba de anúncios e serviços de mídia não estão incluídos.</p>
+      <p><b>Importante:</b> os limites indicam a quantidade mensal de leads que podem ser distribuídos pela ferramenta; não representam promessa de procura, vendas ou contatos qualificados. Verba de anúncios e serviços de mídia não estão incluídos. Os preços por categoria são a tabela comercial de referência; nesta versão, o checkout automático cobre a mensalidade/upgrade do plano, não a compra avulsa de leads extras.</p>
     </div>
     {current}
     <div style="display:flex;gap:16px;flex-wrap:wrap">{cards}</div>
