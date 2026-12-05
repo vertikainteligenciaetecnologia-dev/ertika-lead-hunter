@@ -1054,6 +1054,8 @@ th {
     font-size: 12px;
 }
 
+.history-arrow { border:1px solid rgba(255,255,255,.22); background:rgba(255,255,255,.08); color:#fff; border-radius:50%; width:34px; height:34px; padding:0; display:inline-flex; align-items:center; justify-content:center; font-size:18px; cursor:pointer; }
+.history-arrow:hover { background:rgba(255,255,255,.18); }
 .auth-links {
     display: flex;
     justify-content: space-between;
@@ -1255,8 +1257,8 @@ def page(title, content, user=None):
       </div>
       <div class="top-actions">
         {% if admin_contact %}<a class="btn btn-light" href="{{ admin_contact }}" target="_blank" rel="noopener">Falar com minha administração</a>{% endif %}
-        <button type="button" class="btn btn-light" onclick="history.back()" aria-label="Voltar">← Voltar</button>
-        <button type="button" class="btn btn-light" onclick="history.forward()" aria-label="Avançar">Avançar →</button>
+        <button type="button" class="history-arrow" onclick="history.back()" aria-label="Voltar" title="Voltar">←</button>
+        <button type="button" class="history-arrow" onclick="history.forward()" aria-label="Avançar" title="Avançar">→</button>
         <a href="{{ url_for('dashboard') }}">Início</a>
         <a href="{{ url_for('global_search') }}">Buscar</a>
         <a href="{{ url_for('help_center') }}">Ajuda</a>
@@ -1398,7 +1400,7 @@ def landing():
 
           <section class="public-section" id="cadastro">
             <div class="panel">
-              <h2>Formulário geral — juros e financiamentos</h2>
+              <h2>Formulário exclusivo — juros e financiamentos</h2>
               <p class="muted">
                 Preencha seus dados para que a equipe possa entrar em contato.
                 O envio não garante aprovação de crédito ou redução de parcelas.
@@ -1906,27 +1908,13 @@ def login():
             <form method="post">
               {{ csrf|safe }}
 
-              <fieldset class="login-role-picker"
-                        style="border:0;padding:0;margin:0 0 18px">
-                <legend style="font-weight:700;margin-bottom:9px">
-                  Tipo de acesso
-                </legend>
-                <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
-                  <input type="radio" name="role" value="MASTER" required
-                         style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
-                  <span><strong>MASTER</strong><small style="display:block;color:#718096">Gerencia todas as empresas e equipes da Vértika.</small></span>
-                </label>
-                <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
-                  <input type="radio" name="role" value="COMPANY_ADMIN" required
-                         style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
-                  <span><strong>Administrador da empresa</strong><small style="display:block;color:#718096">Acessa somente a própria empresa e seus colaboradores.</small></span>
-                </label>
-                <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
-                  <input type="radio" name="role" value="COLLABORATOR" required
-                         style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
-                  <span><strong>Colaborador</strong><small style="display:block;color:#718096">Acessa somente os leads atribuídos ou autorizados para você.</small></span>
-                </label>
-              </fieldset>
+              <label for="login-role">Escolha seu perfil</label>
+              <select id="login-role" name="role" required>
+                <option value="">Selecione o tipo de acesso</option>
+                <option value="MASTER">MASTER</option>
+                <option value="COMPANY_ADMIN">Administrador da empresa</option>
+                <option value="COLLABORATOR">Colaborador</option>
+              </select>
 
               <label>E-mail</label>
               <input type="email" name="email" autocomplete="username"
@@ -4274,7 +4262,7 @@ def finance():
 
 @app.route("/financeiro/nova", methods=["GET", "POST"])
 @login_required
-@roles_required(ROLE_MASTER, ROLE_ADMIN)
+@roles_required(ROLE_MASTER)
 def create_invoice():
     user = current_user()
 
@@ -7032,7 +7020,7 @@ def pricing_plans():
     actor = current_user()
     plans = PricingPlan.query.filter_by(active=True).order_by(PricingPlan.sort_order).all()
     company = current_company()
-    current_plan = company.plan_name if company else ""
+    current_plan = (company.plan_name or "") if company else ""
     cards = ""
     for plan in plans:
         features = "".join(
@@ -7045,7 +7033,7 @@ def pricing_plans():
             )
             for label, value in plan_lead_prices(plan).items()
         )
-        is_current = bool(company and current_plan.lower() == plan.name.lower())
+        is_current = bool(company and (current_plan or "").lower() == (plan.name or "").lower())
         button = (
             '<span class="badge">Plano atual</span>'
             if is_current else
