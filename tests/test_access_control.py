@@ -1247,5 +1247,113 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 200)
         self.assertEqual(hunter.Lead.query.filter_by(phone="11977776666").count(), 1)
 
+
+    def test_company_login_page_displays_vertika_and_tenant_brand(self):
+        response = self.client.get(f"/login?empresa={self.company_a.id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("VÉRTIKA".encode("utf-8"), response.data)
+        self.assertIn("Empresa A".encode("utf-8"), response.data)
+        self.login_as(self.admin_a)
+        portal = self.client.get("/painel")
+        self.assertIn("Empresa A".encode("utf-8"), portal.data)
+
+    def test_company_admin_cannot_lookup_cnpj(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/api/cnpj/11222333000181")
+        self.assertEqual(response.status_code, 403)
+
+    def test_master_cnpj_lookup_rejects_invalid_checksum_without_external_call(self):
+        self.login_as(self.master)
+        response = self.client.get("/api/cnpj/11111111111111")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("CNPJ inválido".encode("utf-8"), response.data)
+
+    def test_contract_model_creates_secure_share_link_and_two_party_signatures(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/contratos/novo")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("CONFIDENCIALIDADE".encode("utf-8"), page.data)
+        token = self.csrf_from(page)
+        response = self.client.post("/contratos/novo", data={
+            "_csrf_token": token,
+            "template_type": "technology_services",
+            "title": "Prestação de serviços — teste",
+            "client_name": "Cliente Exemplo Ltda.",
+            "client_document": "12345678000199",
+            "client_email": "cliente@example.test",
+            "provider_name": "Vértika Inteligência & Tecnologia",
+            "amount": "0",
+            "contract_body": "Contrato de teste com cláusulas e objeto definidos.",
+        })
+        self.assertEqual(response.status_code, 302)
+        contract = hunter.Contract.query.one()
+        self.assertEqual(contract.company_id, self.company_a.id)
+        self.assertEqual(contract.status, "Enviado")
+        self.assertEqual(contract.client_name, "Cliente Exemplo Ltda.")
+        self.assertTrue(contract.signature_token_hash)
+        self.assertIsNotNone(contract.signature_expires_at)
+
+        detail = self.client.get(f"/contratos/{contract.id}")
+        csrf = self.csrf_from(detail)
+        link_page = self.client.post(
+            f"/contratos/{contract.id}/link",
+            data={"_csrf_token": csrf},
+        )
+        self.assertEqual(link_page.status_code, 200)
+        match = re.search(
+            rb'id="signature-link" readonly value="([^"]+)"',
+            link_page.data
+        )
+        self.assertIsNotNone(match)
+        public_url = match.group(1).decode("utf-8")
+        token_value = public_url.rsplit("/", 1)[-1]
+
+        public_page = self.client.get(f"/assinar/{token_value}")
+        self.assertEqual(public_page.status_code, 200)
+        public_csrf = self.csrf_from(public_page)
+        signed = self.client.post(
+            f"/assinar/{token_value}",
+            data={
+                "_csrf_token": public_csrf,
+                "signer_name": "Representante Cliente",
+                "accept": "yes",
+            },
+        )
+        self.assertEqual(signed.status_code, 200)
+        hunter.db.session.refresh(contract)
+        self.assertIsNotNone(contract.client_signed_at)
+        self.assertTrue(contract.client_signature_hash)
+
+        self.login_as(self.admin_a)
+        internal_page = self.client.get(f"/contratos/{contract.id}")
+        internal_csrf = self.csrf_from(internal_page)
+        internal_signed = self.client.post(
+            f"/contratos/{contract.id}/assinar-interno",
+            data={
+                "_csrf_token": internal_csrf,
+                "signer_name": "Representante Vértika",
+                "accept": "yes",
+            },
+        )
+        self.assertEqual(internal_signed.status_code, 302)
+        hunter.db.session.refresh(contract)
+        self.assertEqual(contract.status, "Assinado")
+        self.assertIsNotNone(contract.provider_signed_at)
+        self.assertTrue(contract.provider_signature_hash)
+
+    def test_admin_cannot_view_another_tenant_contract(self):
+        other = hunter.Contract(
+            company_id=self.company_b.id,
+            title="Contrato privado",
+            client_name="Empresa B",
+            status="Enviado",
+            contract_body="Conteúdo privado",
+        )
+        hunter.db.session.add(other)
+        hunter.db.session.commit()
+        self.login_as(self.admin_a)
+        response = self.client.get(f"/contratos/{other.id}")
+        self.assertEqual(response.status_code, 403)
+
 if __name__ == "__main__":
     unittest.main()
