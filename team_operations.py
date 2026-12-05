@@ -687,7 +687,10 @@ def register_team_operations(
     # Insere registro rápido de ligação/WhatsApp e venda no detalhe do lead.
     original_lead_detail = app.view_functions["lead_detail"]
     def lead_detail_with_crm_actions(lead_id, *args, **kwargs):
-        result = str(original_lead_detail(lead_id, *args, **kwargs))
+        original_result = original_lead_detail(lead_id, *args, **kwargs)
+        if request.method != "GET":
+            return original_result
+        result = str(original_result)
         actor = current_user()
         if not actor or actor.role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
             return result
@@ -799,7 +802,7 @@ def register_team_operations(
                 <div><label>Estado</label><input name="state" maxlength="80"></div>
               </div>
               <label>Produto, serviço ou necessidade de interesse</label><textarea id="business-need" name="need" maxlength="3000" rows="4" placeholder="Selecione um segmento para orientar sua resposta."></textarea>
-              <script>document.querySelector("#prospeccao-empresarial select[name=segment]").addEventListener("change",function(){const o=this.options[this.selectedIndex];document.getElementById("business-need").placeholder=o.getAttribute("data-placeholder")||"Descreva o produto ou serviço de interesse.";});</script>
+              <script>document.querySelector("#prospeccao-empresarial select[name=segment]").addEventListener("change",function(){{const o=this.options[this.selectedIndex];document.getElementById("business-need").placeholder=o.getAttribute("data-placeholder")||"Descreva o produto ou serviço de interesse.";}});</script>
               <label class="consent"><input type="checkbox" name="consent_contact" value="yes" required> Autorizo o contato da equipe para tratar desta solicitação.</label>
               <label class="consent"><input type="checkbox" name="consent_share" value="yes"> Autorizo o compartilhamento dos meus dados com parceiros envolvidos nesta solicitação.</label>
               <button class="btn btn-primary">Enviar interesse empresarial</button>
