@@ -287,6 +287,37 @@ class AccessControlTests(unittest.TestCase):
 
 
 
+
+    def test_multisector_business_form_requires_contact_consent_and_records_segment(self):
+        page = self.client.get("/")
+        token = self.csrf_from(page)
+        data = {
+            "_csrf_token": token,
+            "name": "Marina Contato",
+            "business_name": "Loja Exemplo",
+            "phone": "11987654321",
+            "email": "marina@loja-exemplo.test",
+            "segment": "Comércio e varejo",
+            "city": "São Paulo",
+            "state": "SP",
+            "need": "Procura automação comercial",
+            "consent_share": "yes",
+        }
+        response = self.client.post("/captura-empresarial", data=data)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(hunter.Lead.query.count(), 0)
+
+        data["consent_contact"] = "yes"
+        response = self.client.post("/captura-empresarial", data=data)
+        self.assertEqual(response.status_code, 302)
+        lead = hunter.Lead.query.one()
+        self.assertIsNone(lead.company_id)
+        self.assertEqual(lead.source, "Formulário de prospecção empresarial")
+        self.assertEqual(lead.modality, "Comércio e varejo")
+        self.assertTrue(lead.consent_contact)
+        self.assertTrue(lead.consent_share)
+        self.assertIn("compartilhamento", lead.consent_text.lower())
+
     def test_master_can_distribute_global_lead_to_one_company(self):
         self.login_as(self.master)
         token = self.set_csrf()
