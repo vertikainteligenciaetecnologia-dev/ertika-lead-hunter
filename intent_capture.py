@@ -24,8 +24,8 @@ def register_intent_capture(app, db, Campaign, Lead, current_user, page,
         ("Formulário próprio", "Formulário público com consentimento"),
         ("Parceiro autorizado", "Parceiro com autorização e prova de origem"),
         ("Importação CSV", "Arquivo exportado de fonte autorizada"),
-        ("LinkedIn Lead Gen Forms", "Formulários oficiais LinkedIn"),
-        ("TikTok Lead Generation", "Formulários oficiais TikTok"),
+        ("LinkedIn Lead Gen Forms", "Recebimento por CSV ou webhook autorizado; conector nativo ainda não ativado"),
+        ("TikTok Lead Generation", "Recebimento por CSV ou webhook autorizado; conector nativo ainda não ativado"),
         ("Webhook/API", "Integração server-to-server autenticada"),
     ]
 
