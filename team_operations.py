@@ -683,17 +683,41 @@ def register_team_operations(
             """.format(rows or "<tr><td colspan='3'>Nenhum colaborador cadastrado.</td></tr>",url_for("users"),url_for("team_attendance"),url_for("team_sales"),url_for("customer_charges"),funnel,url_for("team_presence_api"))
         else:
             stages = ("Novo", "Em contato", "Qualificado", "Proposta", "Convertido", "Perdido")
+            counts = {
+                stage: Lead.query.filter_by(company_id=actor.company_id, assigned_user_id=actor.id, status=stage).count()
+                for stage in stages
+            }
+            max_count = max(counts.values()) if any(counts.values()) else 1
             funnel = "".join(
-                "<a class='btn btn-light' style='display:inline-flex;gap:8px;margin:4px' href='{}'>{}: {}</a>".format(
+                "<a href='{}' style='display:grid;grid-template-columns:110px 1fr 34px;gap:10px;align-items:center;margin:12px 0;text-decoration:none'>"
+                "<span>{}</span><span style='height:12px;background:#e8edf5;border-radius:10px;overflow:hidden'><span style='display:block;width:{}%;height:12px;background:linear-gradient(90deg,#2363eb,#22b8a7);border-radius:10px'></span></span>"
+                "<b style='text-align:right'>{}</b></a>".format(
                     url_for("leads", status=stage), stage,
-                    Lead.query.filter_by(company_id=actor.company_id, assigned_user_id=actor.id, status=stage).count()
+                    round(counts[stage] * 100 / max_count) if counts[stage] else 0,
+                    counts[stage]
                 ) for stage in stages
             )
+            mine = Lead.query.filter_by(company_id=actor.company_id, assigned_user_id=actor.id).order_by(Lead.updated_at.desc()).limit(8).all()
+            mine_rows = "".join(
+                "<tr><td><a href='{}'>{}</a></td><td>{}</td><td>{}</td></tr>".format(
+                    url_for("lead_detail", lead_id=lead.id),
+                    __import__("html").escape(lead.name),
+                    __import__("html").escape(lead.status or "Novo"),
+                    local_datetime(lead.updated_at).strftime("%d/%m/%Y %H:%M") if lead.updated_at else "-"
+                ) for lead in mine
+            )
+            total = sum(counts.values())
             extra = """
-            <div class="panel"><h3>Meu CRM de atendimento</h3><p>Assuma novas oportunidades, registre o ponto e acompanhe seu trabalho.</p>
-            <a class="btn btn-primary" href="{}">Leads disponíveis</a> <a class="btn btn-light" href="{}">Meu ponto</a></div>
-            <div class="panel"><h3>Meu funil de vendas</h3><p>Clique em uma etapa para abrir seus leads.</p>{}</div>
-            """.format(url_for("available_leads"),url_for("collaborator_time_clock"),funnel)
+            <div class="panel"><h3>Meu CRM de atendimento</h3><p>Seus leads atribuídos, etapas e atividades ficam reunidos aqui.</p>
+            <div style="display:flex;gap:18px;flex-wrap:wrap;margin:12px 0"><div><b style="font-size:26px">{}</b><div class="muted">Leads na minha carteira</div></div><div><b style="font-size:26px">{}</b><div class="muted">Convertidos</div></div></div>
+            <a class="btn btn-primary" href="{}">Ver todos os meus leads</a> <a class="btn btn-light" href="{}">Leads disponíveis</a> <a class="btn btn-light" href="{}">Meu ponto</a></div>
+            <div class="panel"><h3>Meu funil de vendas</h3><p>Selecione uma etapa para filtrar seus próprios leads.</p>{}</div>
+            <div class="panel"><h3>Leads atualizados recentemente</h3><div class="table-wrap"><table><thead><tr><th>Lead</th><th>Etapa</th><th>Última atualização</th></tr></thead><tbody>{}</tbody></table></div></div>
+            """.format(
+                total, counts["Convertido"], url_for("leads"),
+                url_for("available_leads"), url_for("collaborator_time_clock"),
+                funnel, mine_rows or "<tr><td colspan='3'>Você ainda não tem leads atribuídos.</td></tr>"
+            )
         return html.replace("</main>", extra + "</main>", 1)
     app.view_functions["dashboard"] = dashboard_with_team_data
 
