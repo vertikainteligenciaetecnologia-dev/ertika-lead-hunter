@@ -550,6 +550,7 @@ class SubscriptionOrder(db.Model):
     external_reference = db.Column(db.String(120), unique=True, nullable=False)
     checkout_id = db.Column(db.String(100), unique=True)
     checkout_url = db.Column(db.String(500))
+    payment_method = db.Column(db.String(24), default="PIX")
     amount = db.Column(db.Float, nullable=False)
     status = db.Column(db.String(40), default="PENDING")
     created_at = db.Column(db.DateTime, default=utc_now)
@@ -7040,7 +7041,10 @@ def pricing_plans():
             (
                 '<form method="post" action="' + url_for("start_plan_checkout", plan_id=plan.id) + '">'
                 + csrf_field()
-                + '<button class="btn btn-primary" type="submit">Fazer upgrade</button></form>'
+                + '<label>Forma de pagamento</label><select name="payment_method" required>'
+                + '<option value="PIX">PIX</option><option value="CREDIT_CARD">Cartão de crédito</option>'
+                + '<option value="DEBIT_CARD">Cartão de débito</option><option value="BOLETO">Boleto</option></select>'
+                + '<button class="btn btn-primary" type="submit">Escolher este plano</button></form>'
                 if actor.role == ROLE_ADMIN and company else
                 '<span class="muted">A contratação é gerenciada pelo administrador da empresa.</span>'
             )
@@ -7098,7 +7102,7 @@ def pricing_plans():
     content = """
     <div class="panel">
       <h2>Planos Vértika Lead Hunter</h2>
-      <p>Escolha o plano adequado ao volume da sua operação. O pagamento é processado em ambiente seguro do Asaas, com Pix ou cartão de crédito.</p>
+      <p>Escolha o plano adequado ao volume da sua operação. Escolha PIX, cartão de crédito, cartão de débito ou boleto. O pagamento é concluído no ambiente seguro do Asaas.</p>
       <p><b>Importante:</b> os limites indicam a quantidade mensal de leads que podem ser distribuídos pela ferramenta; não representam promessa de procura, vendas ou contatos qualificados. Verba de anúncios e serviços de mídia não estão incluídos. Os preços por categoria são a tabela comercial de referência; nesta versão, o checkout automático cobre a mensalidade/upgrade do plano, não a compra avulsa de leads extras.</p>
     </div>
     {current}
@@ -7234,55 +7238,49 @@ def start_plan_checkout(plan_id):
     if company.plan_name and company.plan_name.lower() == plan.name.lower():
         flash("Esta empresa já está neste plano.", "info")
         return redirect(url_for("pricing_plans"))
+    selected_method = clean_text(request.form.get("payment_method"), 24).upper()
+    allowed_methods = {"PIX", "CREDIT_CARD", "DEBIT_CARD", "BOLETO"}
+    if selected_method not in allowed_methods:
+        flash("Selecione uma forma de pagamento válida.", "warning")
+        return redirect(url_for("pricing_plans"))
     external_reference = "VH-{}-{}".format(company.id, secrets.token_hex(12))
     order = SubscriptionOrder(
         company_id=company.id,
         plan_id=plan.id,
         external_reference=external_reference,
+        payment_method=selected_method,
         amount=plan.monthly_price,
         status="CREATING"
     )
     db.session.add(order)
     db.session.commit()
+    billing_type = {
+        "PIX": "PIX",
+        "CREDIT_CARD": "CREDIT_CARD",
+        "BOLETO": "BOLETO",
+        # O Asaas usa UNDEFINED quando o pagador escolhe entre as formas
+        # habilitadas na conta; isso permite apresentar a opção de débito
+        # sem enviar um enum DEBIT_CARD que a API não aceita.
+        "DEBIT_CARD": "UNDEFINED"
+    }[selected_method]
     payload = {
-        "billingTypes": ["PIX", "CREDIT_CARD"],
-        "chargeTypes": ["RECURRENT"],
-        "externalReference": external_reference,
-        "callback": {
-            "successUrl": url_for("pricing_plans", _external=True),
-            "cancelUrl": url_for("pricing_plans", _external=True),
-            "expiredUrl": url_for("pricing_plans", _external=True)
-        },
-        "items": [{
-            "name": "Plano " + plan.name + " — Vértika Lead Hunter",
-            "description": plan.description or "Assinatura mensal da plataforma",
-            "quantity": 1,
-            "value": float(plan.monthly_price)
-        }],
-        "customerData": {
-            "name": company.trade_name or company.name,
-            "email": company.email,
-            "cpfCnpj": cnpj_digits(company.document),
-            "phone": normalize_phone(company.phone) or None
-        },
-        "subscription": {
-            "cycle": "MONTHLY",
-            "nextDueDate": (utc_now() + timedelta(days=1)).strftime("%Y-%m-%d") + " 10:00:00"
-        }
-    }
-    payload["customerData"] = {
-        key: value for key, value in payload["customerData"].items()
-        if value
+        "billingType": billing_type,
+        "chargeType": "RECURRENT",
+        "name": "Plano " + plan.name + " — Vértika Lead Hunter",
+        "description": plan.description or "Assinatura mensal da plataforma",
+        "value": float(plan.monthly_price),
+        "subscriptionCycle": "MONTHLY",
+        "notificationEnabled": True,
+        "externalReference": external_reference
     }
     try:
-        result = asaas_request("/checkouts", payload)
+        result = asaas_request("/paymentLinks", payload)
         checkout_id = clean_text(result.get("id"), 100)
-        if not checkout_id:
-            raise RuntimeError("O provedor não retornou o identificador do checkout.")
-        sandbox = "sandbox." in os.getenv("ASAAS_BASE_URL", "https://api-sandbox.asaas.com/v3")
-        host = "https://sandbox.asaas.com" if sandbox else "https://asaas.com"
+        checkout_url = clean_text(result.get("url"), 500)
+        if not checkout_id or not checkout_url:
+            raise RuntimeError("O Asaas não retornou o identificador e o link de pagamento.")
         order.checkout_id = checkout_id
-        order.checkout_url = host + "/checkoutSession/show?id=" + quote(checkout_id)
+        order.checkout_url = checkout_url
         order.status = "PENDING"
         db.session.commit()
         audit("CHECKOUT_PLANO_CRIADO", plan.name, company_id=company.id, user_id=actor.id)
@@ -7327,7 +7325,7 @@ def asaas_billing_webhook():
         event_type=event_type,
         payload_hash=hashlib.sha256(request.get_data() or b"").hexdigest()
     ))
-    if order and event_type == "CHECKOUT_PAID" and order.status != "PAID":
+    if order and event_type in ("CHECKOUT_PAID", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED") and order.status != "PAID":
         plan = db.session.get(PricingPlan, order.plan_id)
         company = db.session.get(Company, order.company_id)
         if plan and company:
