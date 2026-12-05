@@ -316,6 +316,9 @@ class Company(db.Model):
     phone = db.Column(db.String(40))
     contact_name = db.Column(db.String(180))
     address = db.Column(db.String(300))
+    trade_name = db.Column(db.String(180))
+    registration_status = db.Column(db.String(80))
+    main_activity = db.Column(db.String(300))
 
     plan_name = db.Column(db.String(100), default="Inicial")
     monthly_fee = db.Column(db.Float, default=0)
@@ -471,6 +474,32 @@ class Contract(db.Model):
     start_date = db.Column(db.Date)
     end_date = db.Column(db.Date)
     notes = db.Column(db.Text)
+    template_type = db.Column(db.String(60), default="technology_services")
+    client_name = db.Column(db.String(180))
+    client_document = db.Column(db.String(30))
+    client_email = db.Column(db.String(180))
+    client_phone = db.Column(db.String(40))
+    client_address = db.Column(db.String(300))
+    provider_name = db.Column(db.String(180))
+    provider_document = db.Column(db.String(30))
+    provider_address = db.Column(db.String(300))
+    partner_name = db.Column(db.String(180))
+    partner_document = db.Column(db.String(30))
+    partner_address = db.Column(db.String(300))
+    contract_body = db.Column(db.Text)
+    signature_token_hash = db.Column(db.String(64))
+    signature_expires_at = db.Column(db.DateTime)
+    sent_at = db.Column(db.DateTime)
+    client_signed_at = db.Column(db.DateTime)
+    client_signer_name = db.Column(db.String(180))
+    client_signature_hash = db.Column(db.String(64))
+    client_signature_ip = db.Column(db.String(100))
+    client_signature_user_agent = db.Column(db.String(500))
+    provider_signed_at = db.Column(db.DateTime)
+    provider_signer_name = db.Column(db.String(180))
+    provider_signature_hash = db.Column(db.String(64))
+    provider_signature_ip = db.Column(db.String(100))
+    provider_signature_user_agent = db.Column(db.String(500))
     created_at = db.Column(db.DateTime, default=utc_now)
 
 
@@ -1156,7 +1185,7 @@ def page(title, content, user=None):
         <div class="brand-mark">V</div>
         <div>
           VÉRTIKA
-          <small>LEAD HUNTER</small>
+          <small>LEAD HUNTER · {{ company_name }}</small>
         </div>
       </div>
       <div class="top-actions">
@@ -1695,6 +1724,13 @@ def login():
 
             return redirect(url_for("dashboard"))
 
+    login_company = None
+    requested_company_id = safe_int(request.args.get("empresa"))
+    if requested_company_id:
+        login_company = db.session.get(Company, requested_company_id)
+        if login_company and not login_company.active:
+            login_company = None
+
     return render_template_string(
         """
         <!doctype html>
@@ -1711,6 +1747,18 @@ def login():
               <div class="brand-mark">V</div>
               <h1>VÉRTIKA LEAD HUNTER</h1>
               <p>INTELIGÊNCIA · TECNOLOGIA · OPORTUNIDADES</p>
+              <div style="margin-top:12px;padding:10px;border-radius:10px;background:#f0f5fa">
+                <strong style="color:#0d2039">VÉRTIKA</strong>
+                <div style="font-size:12px;color:#52677e">Plataforma estratégica</div>
+                {% if login_company %}
+                  <div style="margin-top:8px;border-top:1px solid #dce5ef;padding-top:8px">
+                    <strong>{{ login_company.name }}</strong>
+                    <div style="font-size:12px;color:#52677e">Portal da empresa</div>
+                  </div>
+                {% else %}
+                  <div style="margin-top:8px;font-size:12px;color:#52677e">Portal de empresas parceiras</div>
+                {% endif %}
+              </div>
             </div>
 
             {% with messages = get_flashed_messages(with_categories=true) %}
@@ -1773,7 +1821,8 @@ def login():
         </html>
         """,
         style=STYLE,
-        csrf=csrf_field()
+        csrf=csrf_field(),
+        login_company=login_company
     )
 
 
@@ -3207,6 +3256,10 @@ def create_company():
             email=normalize_email(request.form.get("email")) or None,
             phone=clean_text(request.form.get("phone"), 40),
             contact_name=clean_text(request.form.get("contact_name"), 180),
+            address=clean_text(request.form.get("address"), 300),
+            trade_name=clean_text(request.form.get("trade_name"), 180),
+            registration_status=clean_text(request.form.get("registration_status"), 80),
+            main_activity=clean_text(request.form.get("main_activity"), 300),
             plan_name=clean_text(request.form.get("plan_name"), 100) or "Inicial",
             monthly_fee=monthly_fee,
             lead_limit=lead_limit,
@@ -3229,8 +3282,13 @@ def create_company():
         <label>Nome da empresa *</label>
         <input name="name" required>
 
-        <label>CNPJ ou documento</label>
-        <input name="document">
+        <label>CNPJ *</label>
+        <div class="grid"><div><input id="company-cnpj" name="document" inputmode="numeric" maxlength="18" placeholder="00.000.000/0000-00"></div><div><button class="btn btn-light" type="button" onclick="lookupCompanyCnpj()">Consultar CNPJ e preencher</button></div></div>
+        <div id="cnpj-feedback" class="muted" aria-live="polite"></div>
+        <label>Nome fantasia</label><input id="company-trade-name" name="trade_name">
+        <label>Situação cadastral</label><input id="company-registration-status" name="registration_status" readonly>
+        <label>Atividade principal</label><input id="company-main-activity" name="main_activity" readonly>
+        <label>Endereço</label><input id="company-address" name="address">
 
         <label>E-mail</label>
         <input name="email" type="email">
@@ -3255,6 +3313,28 @@ def create_company():
         </button>
       </form>
     </div>
+    <script>
+    async function lookupCompanyCnpj() {
+      const cnpj = document.getElementById("company-cnpj").value.replace(/\\D/g, "");
+      const feedback = document.getElementById("cnpj-feedback");
+      feedback.textContent = "Consultando cadastro...";
+      try {
+        const response = await fetch("/api/cnpj/" + encodeURIComponent(cnpj), {credentials:"same-origin"});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Não foi possível consultar.");
+        document.querySelector('[name="name"]').value = data.name || "";
+        document.getElementById("company-trade-name").value = data.trade_name || "";
+        document.getElementById("company-registration-status").value = data.registration_status || "";
+        document.getElementById("company-main-activity").value = data.main_activity || "";
+        document.getElementById("company-address").value = data.address || "";
+        document.querySelector('[name="phone"]').value = data.phone || "";
+        document.querySelector('[name="email"]').value = data.email || "";
+        feedback.textContent = "Dados retornados por " + data.source + ". Confira antes de salvar.";
+      } catch (error) {
+        feedback.textContent = error.message;
+      }
+    }
+    </script>
     """.format(csrf=csrf_field())
 
     return page("Nova empresa", content)
@@ -3289,6 +3369,8 @@ def company_detail(company_id):
         company.name = new_name
         company.email = normalize_email(request.form.get("email"))
         company.phone = clean_text(request.form.get("phone"), 40)
+        company.address = clean_text(request.form.get("address"), 300)
+        company.trade_name = clean_text(request.form.get("trade_name"), 180)
         company.plan_name = clean_text(request.form.get("plan_name"), 100)
         company.monthly_fee = new_monthly_fee
         company.lead_limit = new_lead_limit
@@ -3323,6 +3405,7 @@ def company_detail(company_id):
       <p>Mensalidade: {fee}</p>
       <p>Status: {active}</p>
       <p>Limite de leads: {limit}</p>
+      <p><b>Link de acesso personalizado:</b> <a href="{login_url}">{login_url}</a></p>
     </div>
 
     {edit_form}
@@ -3340,6 +3423,7 @@ def company_detail(company_id):
         fee=format_money(company.monthly_fee),
         active="Ativa" if company.active else "Bloqueada",
         limit="Sem limite" if not company.lead_limit else company.lead_limit,
+        login_url=url_for("login", empresa=company.id, _external=True),
         users=user_rows,
         edit_form=(
             """
@@ -5300,6 +5384,9 @@ def add_missing_columns():
         "companies": {
             "contact_name": "VARCHAR(180)",
             "address": "VARCHAR(300)",
+            "trade_name": "VARCHAR(180)",
+            "registration_status": "VARCHAR(80)",
+            "main_activity": "VARCHAR(300)",
             "plan_name": "VARCHAR(100)",
             "monthly_fee": "FLOAT DEFAULT 0",
             "lead_limit": "INTEGER DEFAULT 100",
@@ -5307,6 +5394,34 @@ def add_missing_columns():
             "contract_status": "VARCHAR(40)",
             "contract_start": "DATE",
             "contract_end": "DATE"
+        },
+        "contracts": {
+            "template_type": "VARCHAR(60)",
+            "client_name": "VARCHAR(180)",
+            "client_document": "VARCHAR(30)",
+            "client_email": "VARCHAR(180)",
+            "client_phone": "VARCHAR(40)",
+            "client_address": "VARCHAR(300)",
+            "provider_name": "VARCHAR(180)",
+            "provider_document": "VARCHAR(30)",
+            "provider_address": "VARCHAR(300)",
+            "partner_name": "VARCHAR(180)",
+            "partner_document": "VARCHAR(30)",
+            "partner_address": "VARCHAR(300)",
+            "contract_body": "TEXT",
+            "signature_token_hash": "VARCHAR(64)",
+            "signature_expires_at": "DATETIME",
+            "sent_at": "DATETIME",
+            "client_signed_at": "DATETIME",
+            "client_signer_name": "VARCHAR(180)",
+            "client_signature_hash": "VARCHAR(64)",
+            "client_signature_ip": "VARCHAR(100)",
+            "client_signature_user_agent": "VARCHAR(500)",
+            "provider_signed_at": "DATETIME",
+            "provider_signer_name": "VARCHAR(180)",
+            "provider_signature_hash": "VARCHAR(64)",
+            "provider_signature_ip": "VARCHAR(100)",
+            "provider_signature_user_agent": "VARCHAR(500)"
         }
     }
 
@@ -5366,6 +5481,759 @@ def add_missing_columns():
                     column_name
                 )
                 raise
+
+
+# ============================================================
+# EMPRESAS, IDENTIDADE DO PORTAL E CONTRATOS ELETRÔNICOS
+# Implementação aditiva. Nenhum dado existente é apagado.
+# ============================================================
+
+import urllib.request
+import urllib.error
+from urllib.parse import quote
+
+
+CONTRACT_TEMPLATES = {
+    "technology_services": {
+        "label": "Prestação de serviços de tecnologia, sistemas e automação",
+        "body": """CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE TECNOLOGIA
+
+PARTES
+CONTRATADA: {provider_name}, CNPJ/CPF: {provider_document}, endereço: {provider_address}.
+CONTRATANTE: {client_name}, CNPJ/CPF: {client_document}, endereço: {client_address}.
+{partner_clause}
+
+1. OBJETO E ESCOPO
+A CONTRATADA prestará os serviços de tecnologia, desenvolvimento, implantação, manutenção, suporte ou automação descritos na proposta comercial aceita pelas partes, que deverá identificar entregáveis, etapas, dependências e critérios de aceite. Atividades não descritas dependerão de aprovação escrita e eventual ajuste de preço e prazo.
+
+2. OBRIGAÇÕES DA CONTRATADA
+Executar os serviços com diligência técnica; manter comunicação sobre o andamento; proteger credenciais e dados a que tiver acesso; informar riscos relevantes; e corrigir, em prazo razoável, falhas comprovadamente relacionadas ao escopo contratado.
+
+3. OBRIGAÇÕES DA CONTRATANTE
+Fornecer informações, acessos e materiais legítimos; indicar responsável para aprovações; revisar entregas nos prazos combinados; manter cópias de segurança de seus dados quando aplicável; e pagar os valores e despesas previamente aprovados.
+
+4. PREÇO E PAGAMENTO
+Preço, recorrência, vencimentos, forma de pagamento, tributos, despesas e eventual reajuste: [PREENCHER E VALIDAR NA PROPOSTA/QUADRO COMERCIAL]. Nenhum valor ou obrigação financeira será presumido por este modelo.
+
+5. PRAZO, IMPLANTAÇÃO E ACEITE
+Vigência e cronograma: [PREENCHER]. Atrasos causados por falta de informações, acessos ou aprovações da CONTRATANTE poderão ajustar o cronograma, mediante comunicação. O aceite deverá ser registrado por escrito.
+
+6. PROPRIEDADE INTELECTUAL
+Ferramentas, bibliotecas, métodos, componentes preexistentes e know-how permanecem de seus respectivos titulares. A titularidade ou licença sobre entregáveis desenvolvidos especificamente será definida expressamente na proposta ou anexo, sem transferência implícita de ativos de terceiros ou componentes de código aberto.
+
+7. CONFIDENCIALIDADE
+As partes manterão sigilo sobre informações comerciais, técnicas, financeiras, credenciais e dados não públicos recebidos em razão deste contrato, utilizando-as somente para sua execução. A obrigação subsistirá após o término pelo prazo de [DEFINIR], ressalvadas informações públicas ou divulgação exigida por lei.
+
+8. PROTEÇÃO DE DADOS — LGPD
+As partes observarão a Lei nº 13.709/2018. Quando houver tratamento de dados pessoais, deverão documentar finalidade, categorias de dados, duração, instruções, base legal, medidas de segurança, atendimento aos titulares, comunicação de incidentes, retenção e descarte. A qualificação de controlador e operador será definida conforme as atividades efetivamente realizadas, não apenas pelo nome atribuído neste contrato. Suboperadores e compartilhamentos dependerão de autorização e salvaguardas adequadas.
+
+9. SEGURANÇA E INCIDENTES
+Cada parte adotará medidas técnicas e administrativas proporcionais ao risco, restringirá acessos ao necessário e comunicará à outra parte, sem demora injustificada, incidente que possa afetar dados ou sistemas envolvidos no contrato.
+
+10. GARANTIAS, LIMITES E DEPENDÊNCIAS
+Resultados dependem de informações, infraestrutura, serviços de terceiros e decisões da CONTRATANTE. Não se garante resultado comercial específico, disponibilidade de plataformas externas ou funcionamento de serviços de terceiros fora do controle da CONTRATADA. Limites de responsabilidade e garantias específicas deverão ser negociados e revisados juridicamente, sem afastar responsabilidades legais inderrogáveis.
+
+11. RESCISÃO
+Hipóteses, aviso prévio, prazo de saneamento, valores proporcionais, devolução de materiais e efeitos sobre dados: [PREENCHER]. A rescisão não elimina obrigações vencidas nem deveres legais de confidencialidade e proteção de dados.
+
+12. DISPOSIÇÕES GERAIS
+Alterações somente por escrito. Tolerância não implica renúncia. Se uma cláusula for inválida, as demais permanecerão eficazes na extensão permitida. Este instrumento e seus anexos representam o acordo das partes sobre o objeto descrito.
+
+13. FORO
+Foro: [PREENCHER CIDADE/UF], respeitadas as regras legais de competência e proteção do consumidor, quando aplicáveis.
+
+QUADRO COMERCIAL E ANEXOS
+Escopo detalhado: [PREENCHER]
+Entregáveis e critérios de aceite: [PREENCHER]
+Preço, recorrência e vencimentos: [PREENCHER]
+Prazo, suporte e níveis de serviço: [PREENCHER]
+Responsáveis das partes: [PREENCHER]
+""",
+    },
+    "lead_referral": {
+        "label": "Captação, indicação e intermediação de oportunidades",
+        "body": """CONTRATO DE INDICAÇÃO E INTERMEDIAÇÃO COMERCIAL
+
+PARTES
+CONTRATANTE: {client_name}, CNPJ/CPF: {client_document}, endereço: {client_address}.
+CONTRATADA/INTERMEDIADORA: {provider_name}, CNPJ/CPF: {provider_document}, endereço: {provider_address}.
+{partner_clause}
+
+1. OBJETO
+A INTERMEDIADORA realizará atividades de divulgação, prospecção autorizada, recepção de manifestações de interesse e/ou indicação de potenciais clientes para os produtos e serviços descritos em anexo. O escopo, território, nicho, canais e critérios de qualificação serão definidos por escrito.
+
+2. NATUREZA DA ATUAÇÃO
+A INTERMEDIADORA atua com autonomia, sem poderes para representar, contratar, conceder descontos, assumir obrigações ou garantir aprovação em nome da CONTRATANTE. A contratação final com o consumidor ou cliente será responsabilidade da parte indicada, salvo mandato escrito específico.
+
+3. ORIGEM, ATRIBUIÇÃO E DUPLICIDADE
+As partes definirão como identificar oportunidades atribuídas, janela de atribuição, tratamento de contatos preexistentes, duplicados, recusas e reativações: [PREENCHER]. Os registros do sistema poderão servir como evidência operacional, sujeitos a contestação documentada.
+
+4. REMUNERAÇÃO
+Comissão, percentual ou valor fixo, base de cálculo, evento que gera direito, parcelamento, estornos, cancelamentos, prazo de pagamento e prestação de contas: [PREENCHER]. Nenhum percentual ou comissão será presumido. Não haverá remuneração por oportunidade que não atenda aos critérios expressamente acordados.
+
+5. OBRIGAÇÕES DA CONTRATANTE
+Fornecer informações verdadeiras sobre produtos e condições; atender os contatos encaminhados; informar conversões, cancelamentos e estornos relevantes; e pagar a remuneração devida nos termos acordados.
+
+6. OBRIGAÇÕES DA INTERMEDIADORA
+Atuar dentro do escopo aprovado; não realizar promessas enganosas; manter registros da origem; respeitar solicitações de não contato; e não utilizar bases obtidas ilicitamente.
+
+7. PUBLICIDADE E CONFORMIDADE
+Campanhas, peças, alegações, marcas e orçamento de mídia dependerão de aprovação prévia. É vedado prometer aprovação, economia ou resultado sem fundamento verificável.
+
+8. PROTEÇÃO DE DADOS
+O tratamento e compartilhamento de dados pessoais observarão a LGPD, com definição documentada de finalidades, bases legais, transparência, responsabilidades, retenção, segurança e atendimento aos titulares. Consentimento, quando utilizado, deverá ser específico, informado e demonstrável. A simples indicação comercial não autoriza compartilhamento indiscriminado de cadastros.
+
+9. CONFIDENCIALIDADE E MARCAS
+Informações não públicas serão protegidas. O uso de marcas e materiais de cada parte dependerá de autorização e observará os padrões fornecidos, cessando com o término do contrato.
+
+10. PRAZO E RESCISÃO
+Vigência, renovação, aviso prévio, hipóteses de rescisão e comissões pendentes após o término: [PREENCHER].
+
+11. RESPONSABILIDADE
+Cada parte responde por seus próprios atos, declarações, obrigações legais e equipe. Não se presume solidariedade ou vínculo trabalhista entre as partes.
+
+12. DISPOSIÇÕES GERAIS E FORO
+Alterações por escrito. Foro: [PREENCHER CIDADE/UF], respeitadas as competências legais aplicáveis.
+
+ANEXO COMERCIAL
+Produto/serviço: [PREENCHER]
+Critérios de lead válido: [PREENCHER]
+Janela de atribuição: [PREENCHER]
+Comissão e evento gerador: [PREENCHER]
+Prazo e forma de pagamento: [PREENCHER]
+""",
+    },
+    "commercial_partnership": {
+        "label": "Parceria comercial e comissionamento",
+        "body": """CONTRATO DE PARCERIA COMERCIAL
+
+PARTES
+PARCEIRA 1: {provider_name}, CNPJ/CPF: {provider_document}, endereço: {provider_address}.
+PARCEIRA 2: {client_name}, CNPJ/CPF: {client_document}, endereço: {client_address}.
+{partner_clause}
+
+1. OBJETO E PLANO DE TRABALHO
+As partes cooperarão na divulgação, indicação, oferta ou execução conjunta dos produtos e serviços descritos no anexo, que deverá delimitar responsabilidades, entregáveis, território, canais e público-alvo.
+
+2. AUTONOMIA
+A parceria não cria sociedade, representação, franquia, mandato, vínculo empregatício ou exclusividade, salvo disposição expressa e juridicamente válida em anexo. Cada parte mantém autonomia administrativa, fiscal e trabalhista.
+
+3. RESPONSABILIDADES
+Cada parte será responsável por suas equipes, tributos, licenças, declarações, materiais e obrigações. Nenhuma poderá assumir compromissos em nome da outra sem autorização escrita.
+
+4. COMISSIONAMENTO E REPASSES
+Percentuais, base de cálculo, fato gerador, prazo de apuração, pagamento, parcelamento, cancelamentos, estornos, inadimplência e acesso aos relatórios: [PREENCHER]. A ausência de preenchimento impede presumir comissão ou obrigação de repasse.
+
+5. CLIENTES E OPORTUNIDADES
+Critérios de registro, atribuição, proteção de carteira, atendimento, duplicidade e comunicação de conversões: [PREENCHER]. As partes não utilizarão dados de clientes para finalidade incompatível com a informada.
+
+6. MARKETING E USO DE MARCA
+Campanhas, anúncios, orçamento, materiais e uso de marca exigem aprovação prévia da titular. Nenhuma parte poderá divulgar preços, promessas ou condições não autorizadas.
+
+7. PROTEÇÃO DE DADOS
+As partes cumprirão a LGPD, definindo por operação quem atua como controlador ou operador, finalidades, bases legais, compartilhamentos, retenção, segurança, subcontratados e atendimento aos titulares. O compartilhamento será limitado ao necessário e documentado.
+
+8. CONFIDENCIALIDADE E PROPRIEDADE INTELECTUAL
+Informações confidenciais serão usadas somente para a parceria. Marcas, sistemas, conteúdos e materiais preexistentes permanecem de seus titulares; licenças de uso deverão ser expressas.
+
+9. VIGÊNCIA, SAÍDA E TRANSIÇÃO
+Prazo, renovação, aviso prévio, hipóteses de rescisão, oportunidades em andamento e obrigações pós-término: [PREENCHER].
+
+10. RESPONSABILIDADE E CONFORMIDADE
+Cada parte responderá por suas condutas e obrigações. As partes observarão normas de defesa do consumidor, concorrência, publicidade, anticorrupção e demais regras aplicáveis à atividade.
+
+11. DISPOSIÇÕES FINAIS E FORO
+Alterações por escrito. Foro: [PREENCHER CIDADE/UF], respeitadas as competências legais aplicáveis.
+
+ANEXO OPERACIONAL
+Entregáveis e responsáveis: [PREENCHER]
+Produtos e território: [PREENCHER]
+Exclusividade (se houver): [DEFINIR EXPRESSAMENTE]
+Comissões e repasses: [PREENCHER]
+Metas e indicadores (se houver): [PREENCHER]
+""",
+    },
+    "marketing_generation": {
+        "label": "Marketing, campanhas e geração de oportunidades",
+        "body": """CONTRATO DE SERVIÇOS DE MARKETING E GERAÇÃO DE OPORTUNIDADES
+
+PARTES
+CONTRATADA: {provider_name}, CNPJ/CPF: {provider_document}, endereço: {provider_address}.
+CONTRATANTE: {client_name}, CNPJ/CPF: {client_document}, endereço: {client_address}.
+{partner_clause}
+
+1. OBJETO
+Planejamento e/ou execução das atividades de marketing, campanhas, conteúdo, anúncios e geração de oportunidades descritas no plano de trabalho anexo. Canais, formatos, volume, cronograma e critérios de entrega deverão ser definidos antes do início.
+
+2. APROVAÇÃO E RESPONSABILIDADES
+A CONTRATANTE aprovará marcas, ofertas, alegações, preços e materiais institucionais e fornecerá informações verdadeiras. A CONTRATADA executará o escopo aprovado e não publicará conteúdo sensível ou alegações não autorizadas.
+
+3. MÍDIA E DESPESAS
+Verba de anúncios, plataformas, ferramentas, produção terceirizada e despesas serão discriminadas e aprovadas previamente. Não se presume que estejam incluídas na remuneração dos serviços.
+
+4. REMUNERAÇÃO E PRAZOS
+Preço, recorrência, vencimentos, reajustes, condições de pagamento e consequências do atraso: [PREENCHER]. Prazo de execução e dependências: [PREENCHER].
+
+5. MÉTRICAS E AUSÊNCIA DE GARANTIA DE RESULTADO
+Indicadores, metodologia de apuração e frequência de relatórios serão definidos no anexo. Leads, alcance, cliques e conversões dependem de fatores externos; não há garantia de vendas, faturamento ou resultado específico, salvo obrigação expressa e mensurável.
+
+6. DADOS PESSOAIS E LGPD
+As partes documentarão finalidades, bases legais, transparência, responsabilidades de controlador/operador, compartilhamentos, retenção, segurança e atendimento aos titulares. Listas compradas, raspagem irregular ou dados sem origem e base legal adequada não poderão ser utilizados.
+
+7. PROPRIEDADE INTELECTUAL E PORTFÓLIO
+A titularidade de peças, textos, vídeos, contas de anúncios e materiais será definida no anexo. Uso em portfólio dependerá de autorização prévia e não poderá revelar dados confidenciais.
+
+8. CONFIDENCIALIDADE E SEGURANÇA
+As partes protegerão credenciais, dados de campanhas, estratégias e informações comerciais, restringindo acessos e comunicando incidentes relevantes sem demora injustificada.
+
+9. VIGÊNCIA E RESCISÃO
+Prazo, aviso prévio, entregas em andamento, pagamentos proporcionais e encerramento de acessos: [PREENCHER].
+
+10. DISPOSIÇÕES GERAIS E FORO
+Alterações por escrito. Foro: [PREENCHER CIDADE/UF], observadas as regras legais aplicáveis.
+
+ANEXO DE CAMPANHA
+Público e região: [PREENCHER]
+Canais e entregáveis: [PREENCHER]
+Calendário e aprovações: [PREENCHER]
+Orçamento de mídia: [PREENCHER]
+Indicadores e relatórios: [PREENCHER]
+""",
+    },
+}
+
+
+def cnpj_digits(value):
+    return re.sub(r"\\D", "", clean_text(value, 30))
+
+
+def valid_cnpj(value):
+    digits = cnpj_digits(value)
+    if len(digits) != 14 or len(set(digits)) == 1:
+        return False
+    def digit(base, weights):
+        total = sum(int(n) * w for n, w in zip(base, weights))
+        remainder = total % 11
+        return "0" if remainder < 2 else str(11 - remainder)
+    first = digit(digits[:12], [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
+    second = digit(digits[:12] + first, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
+    return digits[-2:] == first + second
+
+
+def contract_templates_for_form():
+    return CONTRACT_TEMPLATES
+
+
+def contract_party_clause(partner_name, partner_document, partner_address):
+    if not partner_name:
+        return "SEGUNDA PRESTADORA/PARCEIRA: [NÃO INFORMADA — PREENCHER SOMENTE SE HOUVER OUTRA PESSOA JURÍDICA SIGNATÁRIA]."
+    return (
+        "SEGUNDA PRESTADORA/PARCEIRA: " + partner_name
+        + ", CNPJ/CPF: " + (partner_document or "[PREENCHER]")
+        + ", endereço: " + (partner_address or "[PREENCHER]") + "."
+    )
+
+
+def build_contract_body(template_type, values):
+    template = CONTRACT_TEMPLATES.get(template_type, CONTRACT_TEMPLATES["technology_services"])
+    return template["body"].format(
+        provider_name=values.get("provider_name") or "Vértika Inteligência & Tecnologia",
+        provider_document=values.get("provider_document") or "[PREENCHER CNPJ/CPF]",
+        provider_address=values.get("provider_address") or "[PREENCHER ENDEREÇO]",
+        client_name=values.get("client_name") or "[PREENCHER RAZÃO SOCIAL/NOME]",
+        client_document=values.get("client_document") or "[PREENCHER CNPJ/CPF]",
+        client_address=values.get("client_address") or "[PREENCHER ENDEREÇO]",
+        partner_clause=contract_party_clause(
+            values.get("partner_name", ""),
+            values.get("partner_document", ""),
+            values.get("partner_address", "")
+        )
+    )
+
+
+def contract_access_or_404(contract_id):
+    contract = db.session.get(Contract, contract_id)
+    if not contract:
+        abort(404)
+    actor = current_user()
+    if actor.role != ROLE_MASTER and contract.company_id != actor.company_id:
+        abort(403)
+    return contract
+
+
+@app.route("/api/cnpj/<cnpj>")
+@login_required
+@roles_required(ROLE_MASTER)
+def lookup_company_cnpj(cnpj):
+    digits = cnpj_digits(cnpj)
+    if not valid_cnpj(digits):
+        return jsonify({"error": "CNPJ inválido. Confira os 14 dígitos."}), 400
+    url = "https://brasilapi.com.br/api/cnpj/v1/" + digits
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "VertikaLeadHunter/1.0"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return jsonify({"error": "CNPJ não encontrado na fonte consultada."}), 404
+        logger.warning("Consulta CNPJ retornou HTTP %s", exc.code)
+        return jsonify({"error": "A fonte de consulta não respondeu. Tente novamente."}), 502
+    except Exception:
+        logger.exception("Falha na consulta de CNPJ.")
+        return jsonify({"error": "Não foi possível consultar o CNPJ agora."}), 502
+
+    address_parts = [
+        clean_text(data.get("descricao_tipo_de_logradouro"), 40),
+        clean_text(data.get("logradouro"), 180),
+        clean_text(data.get("numero"), 30),
+        clean_text(data.get("complemento"), 100),
+        clean_text(data.get("bairro"), 100),
+        clean_text(data.get("municipio"), 100),
+        clean_text(data.get("uf"), 2),
+        clean_text(data.get("cep"), 12),
+    ]
+    address = ", ".join(part for part in address_parts if part)
+    activity = data.get("cnae_fiscal_descricao") or ""
+    return jsonify({
+        "cnpj": digits,
+        "name": clean_text(data.get("razao_social"), 180),
+        "trade_name": clean_text(data.get("nome_fantasia"), 180),
+        "registration_status": clean_text(data.get("descricao_situacao_cadastral"), 80),
+        "address": address[:300],
+        "phone": clean_text(data.get("ddd_telefone_1"), 40),
+        "email": clean_text(data.get("email"), 180),
+        "main_activity": clean_text(activity, 300),
+        "source": "BrasilAPI — consulta pública de dados cadastrais",
+    })
+
+
+def contract_detail_content(contract, public_url=None):
+    client_signed = bool(contract.client_signed_at)
+    provider_signed = bool(contract.provider_signed_at)
+    body = html.escape(contract.contract_body or contract.notes or "").replace("\\n", "<br>")
+    share_message = "Olá! Segue o contrato para conferência e assinatura eletrônica: " + (public_url or "")
+    whatsapp_url = "https://wa.me/?text=" + quote(share_message)
+    email_ready = bool(contract.client_email)
+    signature_rows = (
+        "<tr><td>Empresa cliente</td><td>{}</td><td>{}</td></tr>".format(
+            html.escape(contract.client_signer_name or "Pendente"),
+            contract.client_signed_at.strftime("%d/%m/%Y %H:%M UTC") if client_signed else "Pendente"
+        )
+        + "<tr><td>Vértika/contratada</td><td>{}</td><td>{}</td></tr>".format(
+            html.escape(contract.provider_signer_name or "Pendente"),
+            contract.provider_signed_at.strftime("%d/%m/%Y %H:%M UTC") if provider_signed else "Pendente"
+        )
+    )
+    client_sign_url = (
+        '<a class="btn btn-primary" href="' + html.escape(public_url, quote=True) + '">Abrir assinatura do cliente</a>'
+        if public_url else '<span class="muted">Link indisponível ou expirado.</span>'
+    )
+    provider_action = ""
+    if not provider_signed:
+        provider_action = """
+        <form method="post" action="{url}" style="margin-top:12px">
+          {csrf}
+          <label>Nome completo do representante da Vértika</label>
+          <input name="signer_name" maxlength="180" required>
+          <label><input type="checkbox" name="accept" value="yes" required style="width:auto"> Li e concordo com o documento na qualidade de representante da contratada.</label>
+          <button class="btn btn-primary" type="submit">Assinar pela Vértika</button>
+        </form>
+        """.format(url=url_for("sign_contract_provider", contract_id=contract.id), csrf=csrf_field())
+    return """
+    <div class="panel">
+      <div class="grid">
+        <div><span class="muted">Empresa cliente</span><h3>{client}</h3><p>{document}</p><p>{email}</p></div>
+        <div><span class="muted">Responsável contratada</span><h3>{provider}</h3><p>{provider_doc}</p></div>
+      </div>
+      <p><b>Status:</b> {status} · <b>Valor informado:</b> {amount}</p>
+      <p><b>Prazo:</b> {start} até {end}</p>
+      <a class="btn btn-light" href="{print_url}" target="_blank">Visualizar / imprimir documento</a>
+      {client_sign_url}
+      <a class="btn btn-light" href="{whatsapp}" target="_blank" rel="noopener">Compartilhar pelo WhatsApp</a>
+      {email_button}
+    </div>
+    <div class="panel">
+      <h3>Assinaturas e evidências</h3>
+      <div class="table-wrap"><table><thead><tr><th>Parte</th><th>Signatário</th><th>Data/hora</th></tr></thead><tbody>{signature_rows}</tbody></table></div>
+      {provider_action}
+      <p class="muted">O registro eletrônico armazena nome declarado, aceite, horário, IP, agente do navegador e hash do conteúdo. Este mecanismo não equivale a certificado ICP-Brasil nem substitui avaliação jurídica da adequação da modalidade ao negócio.</p>
+    </div>
+    <div class="panel"><h3>Documento contratual</h3><div style="white-space:normal;line-height:1.65">{body}</div></div>
+    """.format(
+        client=html.escape(contract.client_name or "-"),
+        document=html.escape(contract.client_document or "-"),
+        email=html.escape(contract.client_email or "-"),
+        provider=html.escape(contract.provider_name or "Vértika Inteligência & Tecnologia"),
+        provider_doc=html.escape(contract.provider_document or "CNPJ/CPF a preencher"),
+        status=html.escape(contract.status or "Rascunho"),
+        amount=format_money(contract.amount),
+        start=contract.start_date.strftime("%d/%m/%Y") if contract.start_date else "-",
+        end=contract.end_date.strftime("%d/%m/%Y") if contract.end_date else "-",
+        print_url=url_for("print_contract", contract_id=contract.id),
+        client_sign_url=client_sign_url,
+        whatsapp=html.escape(whatsapp_url, quote=True),
+        email_button=(
+            '<a class="btn btn-light" href="mailto:' + html.escape(contract.client_email, quote=True)
+            + '?subject=' + quote("Contrato para assinatura — " + contract.title)
+            + '&body=' + quote(share_message) + '">Preparar e-mail</a>'
+            if email_ready else ""
+        ),
+        signature_rows=signature_rows,
+        provider_action=provider_action,
+        body=body
+    )
+
+
+def contracts_v2():
+    actor = current_user()
+    query = Contract.query
+    if actor.role != ROLE_MASTER:
+        query = query.filter_by(company_id=actor.company_id)
+    records = query.order_by(Contract.created_at.desc()).all()
+    rows = ""
+    for item in records:
+        tenant = db.session.get(Company, item.company_id)
+        rows += """
+        <tr><td>{tenant}</td><td>{client}</td><td>{title}</td><td>{status}</td>
+        <td>{amount}</td><td><a href="{url}">Abrir</a></td></tr>
+        """.format(
+            tenant=html.escape(tenant.name if tenant else "-"),
+            client=html.escape(item.client_name or "-"),
+            title=html.escape(item.title),
+            status=html.escape(item.status or "-"),
+            amount=format_money(item.amount),
+            url=url_for("contract_detail", contract_id=item.id)
+        )
+    content = """
+    <div class="panel">
+      <p>Modelos com cláusulas-base editáveis. Preencha os dados das partes, revise todos os campos e somente então encaminhe para assinatura.</p>
+      <a class="btn btn-primary" href="{new_url}">Criar contrato a partir de modelo</a>
+    </div>
+    <div class="panel table-wrap"><table>
+      <thead><tr><th>Conta/empresa</th><th>Contratante</th><th>Documento</th><th>Status</th><th>Valor</th><th></th></tr></thead>
+      <tbody>{rows}</tbody>
+    </table></div>
+    """.format(new_url=url_for("create_contract"), rows=rows)
+    return page("Central de contratos", content, actor)
+
+
+def create_contract_v2():
+    actor = current_user()
+    if request.method == "POST":
+        if actor.role == ROLE_MASTER:
+            tenant_id = safe_int(request.form.get("company_id"))
+            tenant = db.session.get(Company, tenant_id) if tenant_id else None
+        else:
+            tenant_id = actor.company_id
+            tenant = db.session.get(Company, tenant_id) if tenant_id else None
+        if not tenant or not tenant.active:
+            abort(400, description="A empresa da conta precisa estar ativa.")
+
+        title = clean_text(request.form.get("title"), 180)
+        template_type = clean_text(request.form.get("template_type"), 60)
+        if template_type not in CONTRACT_TEMPLATES or not title:
+            flash("Selecione um modelo válido e informe o título.", "warning")
+            return redirect(url_for("create_contract"))
+
+        client_name = clean_text(request.form.get("client_name"), 180)
+        client_document = cnpj_digits(request.form.get("client_document")) or clean_text(request.form.get("client_document"), 30)
+        client_email = normalize_email(request.form.get("client_email")) or None
+        provider_name = clean_text(request.form.get("provider_name"), 180) or "Vértika Inteligência & Tecnologia"
+        provider_document = clean_text(request.form.get("provider_document"), 30)
+        provider_address = clean_text(request.form.get("provider_address"), 300)
+        partner_name = clean_text(request.form.get("partner_name"), 180)
+        partner_document = clean_text(request.form.get("partner_document"), 30)
+        partner_address = clean_text(request.form.get("partner_address"), 300)
+        if not client_name:
+            flash("Informe a razão social ou nome da empresa contratante.", "warning")
+            return redirect(url_for("create_contract"))
+
+        amount = money_value(request.form.get("amount"))
+        start_date = parse_date(request.form.get("start_date"))
+        end_date = parse_date(request.form.get("end_date"))
+        if amount < 0 or (start_date and end_date and end_date < start_date):
+            flash("Confira o valor e o período do contrato.", "warning")
+            return redirect(url_for("create_contract"))
+
+        values = {
+            "provider_name": provider_name,
+            "provider_document": provider_document,
+            "provider_address": provider_address,
+            "client_name": client_name,
+            "client_document": client_document,
+            "client_address": clean_text(request.form.get("client_address"), 300),
+            "partner_name": partner_name,
+            "partner_document": partner_document,
+            "partner_address": partner_address,
+        }
+        body = clean_text(request.form.get("contract_body"), 30000)
+        if not body:
+            body = build_contract_body(template_type, values)
+        raw_token = secrets.token_urlsafe(36)
+        contract = Contract(
+            company_id=tenant_id,
+            title=title,
+            status="Enviado",
+            amount=amount,
+            start_date=start_date,
+            end_date=end_date,
+            notes=clean_text(request.form.get("notes"), 3000),
+            template_type=template_type,
+            client_name=client_name,
+            client_document=client_document,
+            client_email=client_email,
+            client_phone=clean_text(request.form.get("client_phone"), 40),
+            client_address=values["client_address"],
+            provider_name=provider_name,
+            provider_document=provider_document,
+            provider_address=provider_address,
+            partner_name=partner_name,
+            partner_document=partner_document,
+            partner_address=partner_address,
+            contract_body=body,
+            signature_token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+            signature_expires_at=utc_now() + timedelta(days=14),
+            sent_at=utc_now(),
+            created_at=utc_now()
+        )
+        db.session.add(contract)
+        audit("CONTRATO_CRIADO_E_LINK_GERADO", title, company_id=tenant_id, user_id=actor.id)
+        db.session.commit()
+        public_url = url_for("public_sign_contract", token=raw_token, _external=True)
+        if client_email:
+            email_sent = send_email(
+                client_email,
+                "Contrato para assinatura eletrônica — " + title,
+                "Olá,\\n\\nO contrato está disponível para conferência e assinatura neste link (válido por 14 dias):\\n"
+                + public_url
+                + "\\n\\nSe tiver dúvidas sobre o documento, entre em contato com a empresa remetente."
+            )
+            if email_sent:
+                flash("Contrato criado e link enviado por e-mail.", "success")
+            else:
+                flash("Contrato criado. SMTP não está configurado; use o link no WhatsApp ou e-mail.", "warning")
+        else:
+            flash("Contrato criado. O link de assinatura está disponível para compartilhar.", "success")
+        return redirect(url_for("contract_detail", contract_id=contract.id))
+
+    if actor.role == ROLE_MASTER:
+        tenants = Company.query.filter_by(active=True).order_by(Company.name.asc()).all()
+        company_field = '<label>Conta/empresa vinculada</label><select name="company_id" required>' + "".join(
+            '<option value="{}">{}</option>'.format(c.id, html.escape(c.name))
+            for c in tenants
+        ) + '</select>'
+    else:
+        company_field = '<p class="muted">Empresa vinculada: ' + html.escape(current_company().name if current_company() else "-") + '</p>'
+
+    template_options = "".join(
+        '<option value="{}">{}</option>'.format(key, html.escape(value["label"]))
+        for key, value in CONTRACT_TEMPLATES.items()
+    )
+    content = """
+    <div class="panel">
+      <p>Os modelos são minutas editáveis. Campos entre colchetes precisam ser preenchidos. Não foram presumidos CNPJ, valores, comissões, multas, foro ou exclusividade.</p>
+      <form method="post">
+        {csrf}
+        {company_field}
+        <label>Tipo de contrato *</label><select name="template_type">{template_options}</select>
+        <label>Título do contrato *</label><input name="title" maxlength="180" required>
+        <h3>Empresa contratante / cliente</h3>
+        <label>Razão social ou nome *</label><input name="client_name" maxlength="180" required>
+        <label>CNPJ/CPF</label><input name="client_document" maxlength="30">
+        <label>Endereço</label><input name="client_address" maxlength="300">
+        <div class="grid"><div><label>E-mail para envio</label><input type="email" name="client_email"></div><div><label>Telefone / WhatsApp</label><input name="client_phone" maxlength="40"></div></div>
+        <h3>Contratada — Vértika</h3>
+        <label>Nome empresarial / marca *</label><input name="provider_name" value="Vértika Inteligência & Tecnologia" maxlength="180">
+        <label>CNPJ/CPF (preencher com a pessoa jurídica signatária)</label><input name="provider_document" maxlength="30">
+        <label>Endereço</label><input name="provider_address" maxlength="300">
+        <h3>Segunda empresa signatária (opcional)</h3>
+        <p class="muted">Use somente se a segunda empresa for efetivamente parte do contrato. Nome comercial isolado não substitui razão social e CNPJ.</p>
+        <label>Razão social / nome</label><input name="partner_name" maxlength="180">
+        <label>CNPJ/CPF</label><input name="partner_document" maxlength="30">
+        <label>Endereço</label><input name="partner_address" maxlength="300">
+        <div class="grid"><div><label>Valor (R$), se aplicável</label><input name="amount" placeholder="Deixe 0 se não definido"></div><div><label>Início</label><input type="date" name="start_date"></div><div><label>Fim</label><input type="date" name="end_date"></div></div>
+        <label>Cláusulas e conteúdo integral — revise e edite antes de salvar</label>
+        <textarea name="contract_body" rows="24" maxlength="30000" placeholder="O modelo selecionado será carregado automaticamente ao salvar, caso deixe este campo vazio."></textarea>
+        <label>Observações internas</label><textarea name="notes" maxlength="3000"></textarea>
+        <button class="btn btn-primary" type="submit">Salvar contrato e gerar link de assinatura</button>
+      </form>
+    </div>
+    """.format(csrf=csrf_field(), company_field=company_field, template_options=template_options)
+    return page("Novo contrato", content, actor)
+
+
+@app.route("/contratos/<int:contract_id>")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def contract_detail(contract_id):
+    contract = contract_access_or_404(contract_id)
+    public_url = None
+    if contract.signature_token_hash and contract.signature_expires_at and contract.signature_expires_at > utc_now() and not contract.client_signed_at:
+        # O token puro não é armazenado; para compartilhar novamente, gere outro token.
+        public_url = None
+    content = contract_detail_content(contract, public_url)
+    if not contract.client_signed_at:
+        content += """
+        <div class="panel">
+          <h3>Gerar novo link de assinatura</h3>
+          <p class="muted">Gera um novo link seguro e invalida o anterior. Compartilhe somente com o signatário.</p>
+          <form method="post" action="{url}">
+            {csrf}
+            <button class="btn btn-primary" type="submit">Gerar link para WhatsApp / e-mail</button>
+          </form>
+        </div>
+        """.format(url=url_for("renew_contract_link", contract_id=contract.id), csrf=csrf_field())
+    return page("Contrato — " + contract.title, content, current_user())
+
+
+@app.route("/contratos/<int:contract_id>/imprimir")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def print_contract(contract_id):
+    contract = contract_access_or_404(contract_id)
+    body = html.escape(contract.contract_body or "").replace("\\n", "<br>")
+    return render_template_string("""
+    <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{{ title }}</title><style>body{font-family:Arial,sans-serif;max-width:850px;margin:35px auto;padding:20px;line-height:1.65;color:#17263a}h1{font-size:22px}.actions{margin-bottom:25px}@media print{.actions{display:none}}</style></head>
+    <body><div class="actions"><button onclick="window.print()">Imprimir / salvar em PDF</button></div><h1>{{ title }}</h1><div>{{ body|safe }}</div><hr><p>Vértika Lead Hunter — documento gerado eletronicamente. Consulte os registros de assinatura na plataforma.</p></body></html>
+    """, title=contract.title, body=body)
+
+
+@app.route("/contratos/<int:contract_id>/link", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def renew_contract_link(contract_id):
+    contract = contract_access_or_404(contract_id)
+    if contract.client_signed_at:
+        flash("O cliente já assinou este contrato. Não é necessário gerar novo link.", "warning")
+        return redirect(url_for("contract_detail", contract_id=contract.id))
+    raw_token = secrets.token_urlsafe(36)
+    contract.signature_token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    contract.signature_expires_at = utc_now() + timedelta(days=14)
+    contract.sent_at = utc_now()
+    contract.status = "Enviado"
+    audit("LINK_ASSINATURA_GERADO", "Novo link de assinatura criado.", company_id=contract.company_id, user_id=current_user().id)
+    db.session.commit()
+    public_url = url_for("public_sign_contract", token=raw_token, _external=True)
+    email_sent = False
+    if contract.client_email:
+        email_sent = send_email(
+            contract.client_email,
+            "Contrato para assinatura eletrônica — " + contract.title,
+            "Olá,\\n\\nAssine o documento pelo link seguro (válido por 14 dias):\\n" + public_url
+        )
+    message = "Contrato para assinatura: " + public_url
+    whatsapp_url = "https://wa.me/?text=" + quote(message)
+    content = """
+    <div class="panel">
+      <h3>Link de assinatura gerado</h3>
+      <p>Este link é individual, válido por 14 dias e deve ser enviado somente ao signatário.</p>
+      <input id="signature-link" readonly value="{link}">
+      <button class="btn btn-primary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('signature-link').value)">Copiar link</button>
+      <a class="btn btn-light" target="_blank" rel="noopener" href="{whatsapp}">Enviar pelo WhatsApp</a>
+      <p>{email_status}</p>
+      <a href="{detail}">Voltar ao contrato</a>
+    </div>
+    """.format(
+        link=html.escape(public_url, quote=True),
+        whatsapp=html.escape(whatsapp_url, quote=True),
+        email_status="E-mail enviado." if email_sent else "E-mail não enviado automaticamente; use o link para compartilhar.",
+        detail=url_for("contract_detail", contract_id=contract.id)
+    )
+    return page("Compartilhar contrato", content, current_user())
+
+
+@app.route("/assinar/<token>", methods=["GET", "POST"])
+def public_sign_contract(token):
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    contract = Contract.query.filter_by(signature_token_hash=token_hash).first()
+    if not contract or not contract.signature_expires_at or contract.signature_expires_at <= utc_now():
+        return render_template_string(
+            "<h2>Link inválido ou expirado</h2><p>Solicite à empresa remetente um novo link de assinatura.</p>"
+        ), 404
+    if request.method == "POST":
+        signer = clean_text(request.form.get("signer_name"), 180)
+        if not signer or request.form.get("accept") != "yes":
+            flash("Informe seu nome completo e confirme a leitura do documento.", "warning")
+        elif contract.client_signed_at:
+            flash("Este documento já foi assinado por este signatário.", "warning")
+        else:
+            signed_at = utc_now()
+            signature_payload = "\\n".join([
+                str(contract.id), contract.title, contract.contract_body or "",
+                contract.client_name or "", signer, signed_at.isoformat(),
+                clean_text(request.remote_addr, 100),
+                clean_text(request.headers.get("User-Agent"), 500)
+            ])
+            contract.client_signer_name = signer
+            contract.client_signed_at = signed_at
+            contract.client_signature_hash = hashlib.sha256(signature_payload.encode("utf-8")).hexdigest()
+            contract.client_signature_ip = clean_text(request.remote_addr, 100)
+            contract.client_signature_user_agent = clean_text(request.headers.get("User-Agent"), 500)
+            contract.status = "Aguardando assinatura Vértika"
+            audit("CONTRATO_ASSINADO_CLIENTE", "Assinatura eletrônica declarada por " + signer, company_id=contract.company_id)
+            db.session.commit()
+            return render_template_string(
+                "<h2>Assinatura registrada</h2><p>Obrigado. A empresa remetente poderá concluir a assinatura da outra parte e disponibilizar o documento final.</p>"
+            )
+    return render_template_string("""
+    <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Assinatura — Vértika</title>
+    <style>body{font-family:Arial,sans-serif;background:#f3f6fb;color:#17263a;margin:0;padding:20px}.card{max-width:850px;margin:20px auto;background:#fff;border-radius:14px;padding:24px;box-shadow:0 8px 28px #07142618}textarea,input{width:100%;padding:12px;border:1px solid #dce3ed;border-radius:8px;box-sizing:border-box}button{background:#126fc2;color:#fff;padding:12px 18px;border:0;border-radius:8px;font-weight:bold}</style></head><body><div class="card">
+    <h2>VÉRTIKA — LEAD HUNTER</h2><p>Documento para {{ client }}</p><h3>{{ title }}</h3><div style="white-space:pre-wrap;line-height:1.6">{{ body }}</div>
+    {% if signed %}<p>Este documento já recebeu sua assinatura.</p>{% else %}
+    <form method="post"><input type="hidden" name="_csrf_token" value="{{ csrf }}">
+    <label>Nome completo do signatário</label><input name="signer_name" maxlength="180" required>
+    <p><label><input type="checkbox" name="accept" value="yes" required style="width:auto"> Declaro que li o documento e concordo com seu conteúdo, assinando eletronicamente.</label></p>
+    <button type="submit">Assinar eletronicamente</button></form>
+    {% endif %}
+    <p style="font-size:12px;color:#718096">O registro inclui nome declarado, data/hora, IP, navegador e hash do documento. Para operações que exijam assinatura qualificada ou verificação reforçada, utilize certificado ou provedor especializado.</p>
+    </div></body></html>
+    """, client=contract.client_name, title=contract.title, body=contract.contract_body or "", signed=bool(contract.client_signed_at), csrf=csrf_token())
+
+
+@app.route("/contratos/<int:contract_id>/assinar-interno", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def sign_contract_provider(contract_id):
+    contract = contract_access_or_404(contract_id)
+    if not contract.client_signed_at:
+        flash("A assinatura da empresa cliente precisa ser registrada primeiro.", "warning")
+        return redirect(url_for("contract_detail", contract_id=contract.id))
+    if contract.provider_signed_at:
+        flash("A Vértika já assinou este contrato.", "warning")
+        return redirect(url_for("contract_detail", contract_id=contract.id))
+    signer = clean_text(request.form.get("signer_name"), 180)
+    if not signer or request.form.get("accept") != "yes":
+        flash("Informe o nome e confirme a leitura.", "warning")
+        return redirect(url_for("contract_detail", contract_id=contract.id))
+    signed_at = utc_now()
+    payload = "\\n".join([
+        str(contract.id), contract.title, contract.contract_body or "",
+        contract.client_signature_hash or "", signer, signed_at.isoformat(),
+        clean_text(request.remote_addr, 100),
+        clean_text(request.headers.get("User-Agent"), 500)
+    ])
+    contract.provider_signer_name = signer
+    contract.provider_signed_at = signed_at
+    contract.provider_signature_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    contract.provider_signature_ip = clean_text(request.remote_addr, 100)
+    contract.provider_signature_user_agent = clean_text(request.headers.get("User-Agent"), 500)
+    contract.status = "Assinado"
+    audit("CONTRATO_ASSINADO_VERTIKA", "Assinatura eletrônica declarada por " + signer, company_id=contract.company_id, user_id=current_user().id)
+    db.session.commit()
+    flash("As duas assinaturas foram registradas. Consulte a impressão do documento e o histórico de evidências.", "success")
+    return redirect(url_for("contract_detail", contract_id=contract.id))
+
+
+# Reaproveita os endereços já usados no menu e em testes, substituindo
+# somente a implementação das duas telas antigas de contratos.
+app.view_functions["contracts"] = contracts_v2
+app.view_functions["create_contract"] = create_contract_v2
+
+
 def initialize_database():
     with app.app_context():
         db.create_all()
