@@ -480,19 +480,45 @@ def register_team_operations(
             name = clean_text(request.form.get("name"), 180)
             email = clean_text(request.form.get("email"), 180).lower()
             duplicate = User.query.filter(User.email == email, User.id != target.id).first()
+            new_role = target.role
+            new_company_id = target.company_id
+            if actor.role == ROLE_MASTER:
+                new_role = clean_text(request.form.get("role"), 40)
+                new_company_id = safe_int(request.form.get("company_id"))
+                if new_role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
+                    abort(400)
+                selected_company = db.session.get(Company, new_company_id) if new_company_id else None
+                if not selected_company or not selected_company.active:
+                    flash("Selecione uma empresa ativa.", "warning")
+                    return redirect(url_for("edit_team_user", user_id=target.id))
             if not name or "@" not in email or duplicate:
                 flash("Confira nome e e-mail; o e-mail precisa ser único.", "warning")
             else:
                 target.name, target.email = name, email
-                audit("USUARIO_EDITADO", email, company_id=target.company_id, user_id=actor.id)
+                target.role, target.company_id = new_role, new_company_id
+                audit("USUARIO_EDITADO", email + " / " + new_role, company_id=new_company_id, user_id=actor.id)
                 db.session.commit()
-                flash("Cadastro do colaborador atualizado.", "success")
+                flash("Cadastro e permissões do usuário atualizados.", "success")
                 return redirect(url_for("users"))
-        return page("Editar colaborador", """
+        role_field = ""
+        company_field = ""
+        if actor.role == ROLE_MASTER:
+            role_field = "<label>Perfil</label><select name='role'><option value='COMPANY_ADMIN' {}>Administrador da empresa</option><option value='COLLABORATOR' {}>Colaborador</option></select>".format(
+                "selected" if target.role == ROLE_ADMIN else "",
+                "selected" if target.role == ROLE_COLLABORATOR else ""
+            )
+            company_options = "".join(
+                "<option value='{}' {}>{}</option>".format(
+                    company.id, "selected" if company.id == target.company_id else "",
+                    __import__("html").escape(company.trade_name or company.name)
+                ) for company in Company.query.filter_by(active=True).order_by(Company.name).all()
+            )
+            company_field = "<label>Empresa vinculada</label><select name='company_id' required>{}</select>".format(company_options)
+        return page("Editar usuário", """
           <div class="panel"><form method="post">{}<label>Nome</label><input name="name" value="{}" required>
-          <label>E-mail</label><input type="email" name="email" value="{}" required>
-          <button class="btn btn-primary">Salvar</button></form></div>
-        """.format(csrf_field(), __import__("html").escape(target.name,quote=True), __import__("html").escape(target.email,quote=True)), actor)
+          <label>E-mail</label><input type="email" name="email" value="{}" required>{}{}
+          <button class="btn btn-primary">Salvar alterações</button></form></div>
+        """.format(csrf_field(), __import__("html").escape(target.name,quote=True), __import__("html").escape(target.email,quote=True), role_field, company_field), actor)
 
     # Complementa a navegação sem remover as rotas existentes.
     def add_team_navigation(user):
