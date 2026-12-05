@@ -661,17 +661,20 @@ def register_team_operations(
         need = clean_text(request.form.get("need"), 3000)
         consent = request.form.get("consent_contact") == "yes"
         share = request.form.get("consent_share") == "yes"
-        if not name or not business or len(phone) < 10 or not segment or not consent:
-            flash("Preencha responsável, empresa, WhatsApp, segmento e autorização de contato.", "warning")
+        if not name or len(phone) < 10 or not segment or not consent:
+            flash("Preencha nome, WhatsApp, segmento e autorização de contato.", "warning")
             return redirect(url_for("landing") + "#prospeccao-empresarial")
+        email_already_used = Lead.query.filter_by(email=email).first() if email else None
         lead = Lead(
-            company_id=None, name=name, phone=phone, email=email or None,
+            company_id=None, name=name, phone=phone,
+            email=(email if email and not email_already_used else None),
             modality=segment, vertical=segment, city=city or None,
             state=state or None, status="Novo",
             source="Formulário de prospecção empresarial",
             notes="Empresa: " + business + ("\nNecessidade: " + need if need else ""),
             qualification_data=__import__("json").dumps({
-                "business_name": business, "segment": segment, "need": need
+                "business_name": business, "segment": segment, "need": need,
+                "email_informado": email
             }, ensure_ascii=False),
             consent_contact=True, consent_share=share,
             consent_text="Autorização de contato registrada no formulário empresarial.",
@@ -689,19 +692,19 @@ def register_team_operations(
         form = """
         <section class="public-section" id="prospeccao-empresarial">
           <div class="panel">
-            <h2>Prospecção empresarial — outros segmentos</h2>
-            <p class="muted">Formulário multissetorial para empresas interessadas em soluções, atendimento e oportunidades comerciais. Este formulário é separado do cadastro de juros e financiamentos.</p>
+            <h2>Formulário de prospecção empresarial — outros nichos</h2>
+            <p class="muted">Captação multissetorial de oportunidades para diferentes segmentos e campanhas. Este formulário é separado do formulário exclusivo de juros e financiamentos.</p>
             <form method="post" action="{}">
               {}
               <div class="grid">
-                <div><label>Nome do responsável *</label><input name="name" maxlength="180" required></div>
-                <div><label>Nome da empresa *</label><input name="business_name" maxlength="180" required></div>
+                <div><label>Nome do contato *</label><input name="name" maxlength="180" required></div>
+                <div><label>Empresa (quando aplicável)</label><input name="business_name" maxlength="180"></div>
               </div>
               <div class="grid">
                 <div><label>WhatsApp com DDD *</label><input name="phone" maxlength="30" required placeholder="(11) 99999-9999"></div>
                 <div><label>E-mail</label><input name="email" type="email" maxlength="180"></div>
               </div>
-              <label>Segmento da empresa *</label>
+              <label>Segmento / nicho de interesse *</label>
               <select name="segment" required>
                 <option value="">Selecione o segmento</option>
                 <option>Comércio e varejo</option><option>Alimentação e restaurantes</option>
@@ -715,7 +718,7 @@ def register_team_operations(
                 <div><label>Cidade</label><input name="city" maxlength="120"></div>
                 <div><label>Estado</label><input name="state" maxlength="80"></div>
               </div>
-              <label>Como podemos ajudar sua empresa?</label><textarea name="need" maxlength="3000" rows="4" placeholder="Conte brevemente o que sua empresa precisa."></textarea>
+              <label>Produto, serviço ou necessidade de interesse</label><textarea name="need" maxlength="3000" rows="4" placeholder="Descreva o que procura ou precisa."></textarea>
               <label class="consent"><input type="checkbox" name="consent_contact" value="yes" required> Autorizo o contato da equipe para tratar desta solicitação.</label>
               <label class="consent"><input type="checkbox" name="consent_share" value="yes"> Autorizo o compartilhamento dos meus dados com parceiros envolvidos nesta solicitação.</label>
               <button class="btn btn-primary">Enviar interesse empresarial</button>
