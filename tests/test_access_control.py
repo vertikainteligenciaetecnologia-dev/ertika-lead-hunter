@@ -1669,6 +1669,25 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(mocked.call_args.args[0], "/paymentLinks")
         self.assertEqual(self.company_a.plan_name, "Inicial")
 
+
+    def test_debit_option_is_visible_but_not_sent_to_asaas(self):
+        self.company_a.document = "00000000000191"
+        self.company_a.email = "financeiro@empresa-a.test"
+        hunter.db.session.commit()
+        self.login_as(self.admin_a)
+        page = self.client.get("/planos")
+        self.assertIn("Cartão de débito (integração pendente)", page.get_data(as_text=True))
+        token = self.csrf_from(page)
+        plan = hunter.PricingPlan.query.filter_by(code="intermediario").one()
+        with patch("main.asaas_request") as mocked:
+            response = self.client.post(
+                f"/planos/{plan.id}/checkout",
+                data={"_csrf_token": token, "payment_method": "DEBIT_CARD"},
+            )
+        self.assertEqual(response.status_code, 302)
+        mocked.assert_not_called()
+        self.assertEqual(hunter.SubscriptionOrder.query.count(), 0)
+
     def test_asaas_webhook_activates_plan_only_after_verified_paid_event(self):
         self.company_a.document = "00000000000191"
         self.company_a.email = "financeiro@empresa-a.test"
