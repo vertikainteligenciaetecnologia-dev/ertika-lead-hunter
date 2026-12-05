@@ -1529,5 +1529,92 @@ class AccessControlTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+
+    def test_basic_plan_enforces_company_user_limit(self):
+        self.login_as(self.admin_a)
+        self.client.get("/planos")
+        response = self.client.post("/usuarios/novo", data={
+            "name": "Pessoa extra",
+            "email": "extra-a@test.local",
+            "password": "test-password-123",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertIsNone(hunter.User.query.filter_by(email="extra-a@test.local").first())
+
+    def test_basic_plan_enforces_active_campaign_limit(self):
+        self.company_a.plan_name = "Básico"
+        hunter.db.session.add(hunter.Campaign(
+            company_id=self.company_a.id,
+            name="Campanha existente",
+            segment="Serviços locais",
+            offer="Diagnóstico",
+            status="Ativa",
+            created_by=self.admin_a.id,
+        ))
+        hunter.db.session.commit()
+        self.login_as(self.admin_a)
+        response = self.client.post("/campanhas", data={
+            "name": "Campanha extra",
+            "segment": "Serviços locais",
+            "offer": "Agendamento",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            hunter.Campaign.query.filter_by(company_id=self.company_a.id).count(),
+            1
+        )
+
+    def test_monthly_lead_distribution_quota_resets_by_month(self):
+        self.company_a.plan_name = "Básico"
+        self.company_a.lead_limit = 1
+        last_month = (hunter.utc_now().replace(day=1) - hunter.timedelta(days=1))
+        self.lead_a_assigned.created_at = last_month
+        self.lead_a_unassigned.created_at = last_month
+        hunter.db.session.add(hunter.RoutingRule(
+            name="Regra geral",
+            company_id=self.company_a.id,
+            active=True,
+            priority=1,
+        ))
+        first = hunter.Lead(
+            name="Lead consentido 1", phone="11911110001",
+            modality=hunter.MODALITIES[0], status="Novo",
+            consent_contact=True, consent_share=True,
+            created_at=hunter.utc_now()
+        )
+        second = hunter.Lead(
+            name="Lead consentido 2", phone="11911110002",
+            modality=hunter.MODALITIES[0], status="Novo",
+            consent_contact=True, consent_share=True,
+            created_at=hunter.utc_now()
+        )
+        hunter.db.session.add_all([first, second])
+        hunter.db.session.commit()
+        self.assertTrue(hunter.route_one_lead(first))
+        self.assertFalse(hunter.route_one_lead(second))
+        self.assertEqual(first.company_id, self.company_a.id)
+        self.assertIsNone(second.company_id)
+
+    def test_contract_form_prefills_provider_identity_from_environment(self):
+        self.login_as(self.admin_a)
+        old_cnpj = os.environ.get("VERTIKA_CNPJ")
+        old_address = os.environ.get("VERTIKA_ADDRESS")
+        os.environ["VERTIKA_CNPJ"] = "12ABC34501DE35"
+        os.environ["VERTIKA_ADDRESS"] = "Rua da Empresa, 100"
+        try:
+            response = self.client.get("/contratos/novo")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b'value="12ABC34501DE35"', response.data)
+            self.assertIn(b'value="Rua da Empresa, 100"', response.data)
+        finally:
+            if old_cnpj is None:
+                os.environ.pop("VERTIKA_CNPJ", None)
+            else:
+                os.environ["VERTIKA_CNPJ"] = old_cnpj
+            if old_address is None:
+                os.environ.pop("VERTIKA_ADDRESS", None)
+            else:
+                os.environ["VERTIKA_ADDRESS"] = old_address
+
 if __name__ == "__main__":
     unittest.main()
