@@ -1826,12 +1826,17 @@ def login():
               {{ csrf|safe }}
 
               <label>Tipo de acesso</label>
-              <select name="role" required>
-                <option value="">Selecione seu perfil</option>
+              <select name="role" required size="4"
+                      aria-label="Escolha seu tipo de acesso"
+                      style="height:auto;min-height:132px;padding:8px">
+                <option value="" disabled selected>Selecione seu perfil</option>
                 <option value="MASTER">MASTER</option>
                 <option value="COMPANY_ADMIN">Administrador da empresa</option>
                 <option value="COLLABORATOR">Colaborador</option>
               </select>
+              <small style="display:block;margin-top:6px">
+                Toque diretamente no perfil desejado.
+              </small>
 
               <label>E-mail</label>
               <input type="email" name="email" autocomplete="username"
