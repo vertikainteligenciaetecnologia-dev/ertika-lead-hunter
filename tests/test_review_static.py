@@ -60,6 +60,8 @@ class ReviewStaticChecks(unittest.TestCase):
                 self.assertIn(constraint, migration)
         self.assertIn("IF NOT EXISTS", migration)
         self.assertIn("VALIDATE CONSTRAINT", migration)
+        self.assertIn("ix_campaigns_company_id", migration)
+        self.assertIn("ix_lead_sources_campaign_id", migration)
 
     def test_activation_checklist_documents_migration_order(self):
         checklist = (
