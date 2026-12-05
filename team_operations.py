@@ -135,6 +135,44 @@ def register_team_operations(
           <button class="btn btn-primary">Distribuir lead</button></form></div>
         """.format(csrf_field(), options), current_user())
 
+    @app.route("/empresa/distribuir-leads", methods=["GET", "POST"])
+    @login_required
+    @roles_required(ROLE_ADMIN)
+    def company_distribute_leads():
+        actor = current_user()
+        company_id = actor.company_id
+        if request.method == "POST":
+            lead_id = safe_int(request.form.get("lead_id"))
+            user_id = safe_int(request.form.get("user_id"))
+            lead = Lead.query.filter_by(id=lead_id, company_id=company_id).first()
+            staff = User.query.filter_by(id=user_id, company_id=company_id, role=ROLE_COLLABORATOR, active=True).first()
+            if not lead or not staff:
+                abort(404)
+            lead.assigned_user_id = staff.id
+            lead.updated_at = utc_now()
+            audit("LEAD_ATRIBUIDO_A_COLABORADOR", "Lead #{} atribuído a {}".format(lead.id, staff.name), company_id=company_id, user_id=actor.id)
+            db.session.commit()
+            flash("Lead atribuído a {}.".format(staff.name), "success")
+            return redirect(url_for("company_distribute_leads"))
+        staff = User.query.filter_by(company_id=company_id, role=ROLE_COLLABORATOR, active=True).order_by(User.name.asc()).all()
+        options = "".join("<option value='{}'>{}</option>".format(person.id, __import__("html").escape(person.name)) for person in staff)
+        records = Lead.query.filter_by(company_id=company_id).order_by(Lead.created_at.desc()).limit(300).all()
+        rows = ""
+        for lead in records:
+            assigned = db.session.get(User, lead.assigned_user_id) if lead.assigned_user_id else None
+            action = ("<form method='post' style='display:flex;gap:8px;min-width:240px'>"
+                      "{}<input type='hidden' name='lead_id' value='{}'><select name='user_id' required>{}</select>"
+                      "<button class='btn btn-primary'>Atribuir</button></form>".format(csrf_field(), lead.id, options)
+                      if options else "<span class='muted'>Cadastre um colaborador ativo</span>")
+            rows += "<tr><td><a href='{}'>{}</a></td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+                url_for("lead_detail", lead_id=lead.id), __import__("html").escape(lead.name),
+                __import__("html").escape(lead.status or "Novo"),
+                __import__("html").escape(assigned.name if assigned else "Disponível"), action)
+        content = ("<div class='panel'><p>Escolha um colaborador da sua própria empresa. A atribuição atualiza o CRM individual.</p>"
+                   "<div class='table-wrap'><table><thead><tr><th>Lead</th><th>Etapa</th><th>Responsável atual</th><th>Atribuir / transferir</th></tr></thead>"
+                   "<tbody>{}</tbody></table></div></div>").format(rows or "<tr><td colspan='4'>Sua empresa ainda não tem leads.</td></tr>")
+        return page("Distribuir leads para colaboradores", content, actor)
+
     @app.route("/leads/disponiveis")
     @login_required
     @roles_required(ROLE_COLLABORATOR)
@@ -600,7 +638,7 @@ def register_team_operations(
         if user.role == ROLE_COLLABORATOR:
             items += [("Leads disponíveis", "available_leads"), ("Meu ponto", "collaborator_time_clock")]
         elif user.role == ROLE_ADMIN:
-            items += [("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales"), ("Cobranças dos clientes", "customer_charges")]
+            items += [("Distribuir leads", "company_distribute_leads"), ("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales"), ("Cobranças dos clientes", "customer_charges")]
         elif user.role == ROLE_MASTER:
             items += [("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales")]
         return items
