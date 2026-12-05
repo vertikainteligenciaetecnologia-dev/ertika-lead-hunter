@@ -176,6 +176,46 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Google Places".encode("utf-8"), response.data)
 
+
+    def test_automatic_capture_separates_finance_and_other_niches(self):
+        self.login_as(self.master)
+        page = self.client.get("/master/captacao-automatica")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/master/captacao-automatica",
+            data={
+                "_csrf_token": token,
+                "category": "Financiamento de veículos",
+                "city": "São Paulo",
+                "state": "SP",
+                "target_count": "20",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        finance_campaign = hunter.Campaign.query.filter_by(
+            segment="Financiamento de veículos"
+        ).one()
+        self.assertEqual(finance_campaign.offer, "Juros e financiamentos")
+        self.assertEqual(finance_campaign.status, "Ativa")
+        self.assertIn("Formulário público com consentimento", finance_campaign.target_profile)
+
+        page = self.client.get("/master/captacao-automatica")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/master/captacao-automatica",
+            data={
+                "_csrf_token": token,
+                "category": "Varejo",
+                "city": "São Paulo",
+                "state": "SP",
+                "target_count": "20",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        retail_campaign = hunter.Campaign.query.filter_by(segment="Varejo").one()
+        self.assertEqual(retail_campaign.offer, "Prospecção empresarial")
+        self.assertIn("Google Places API", retail_campaign.target_profile)
+
     def test_admin_cannot_open_google_places_capture_console(self):
         self.login_as(self.admin_a)
         response = self.client.get("/captacao-inteligente")
