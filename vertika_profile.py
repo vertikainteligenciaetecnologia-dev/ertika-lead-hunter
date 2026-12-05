@@ -46,7 +46,7 @@ def register_vertika_profile(app, db, current_user, roles_required,
             )
             values = {key: str(request.form.get(key, "")).strip()[:500]
                       for key in fields}
-            digits = re.sub(r"\\D", "", values["cnpj"])
+            digits = re.sub(r"\D", "", values["cnpj"])
             if len(digits) != 14:
                 flash("Informe um CNPJ válido com 14 números.", "warning")
                 return redirect(url_for("master_vertika_profile"))
