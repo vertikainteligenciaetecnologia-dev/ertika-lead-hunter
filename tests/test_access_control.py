@@ -197,6 +197,53 @@ class AccessControlTests(unittest.TestCase):
         with self.client.session_transaction() as sess:
             self.assertNotIn("uid", sess)
 
+    def test_login_renders_three_visible_mobile_role_choices(self):
+        response = self.client.get("/login")
+        self.assertEqual(response.status_code, 200)
+        page = response.get_data(as_text=True)
+        self.assertIn('type="radio" name="role" value="MASTER"', page)
+        self.assertIn('type="radio" name="role" value="COMPANY_ADMIN"', page)
+        self.assertIn('type="radio" name="role" value="COLLABORATOR"', page)
+        self.assertNotIn('<select name="role"', page)
+
+    def test_login_rejects_missing_role(self):
+        page = self.client.get("/login")
+        token = self.csrf_from(page)
+        response = self.client.post("/login", data={
+            "_csrf_token": token,
+            "email": "master@test.local",
+            "password": "test-password-123",
+        })
+        self.assertEqual(response.status_code, 200)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn("uid", sess)
+
+    def test_login_rejects_mismatched_role(self):
+        page = self.client.get("/login")
+        token = self.csrf_from(page)
+        response = self.client.post("/login", data={
+            "_csrf_token": token,
+            "email": "admin-a@test.local",
+            "password": "test-password-123",
+            "role": hunter.ROLE_MASTER,
+        })
+        self.assertEqual(response.status_code, 200)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn("uid", sess)
+
+    def test_login_accepts_matching_role(self):
+        page = self.client.get("/login")
+        token = self.csrf_from(page)
+        response = self.client.post("/login", data={
+            "_csrf_token": token,
+            "email": "admin-a@test.local",
+            "password": "test-password-123",
+            "role": hunter.ROLE_ADMIN,
+        })
+        self.assertEqual(response.status_code, 302)
+        with self.client.session_transaction() as sess:
+            self.assertEqual(sess.get("uid"), self.admin_a.id)
+
     def test_inactive_company_blocks_new_login(self):
         self.company_a.active = False
         hunter.db.session.commit()
