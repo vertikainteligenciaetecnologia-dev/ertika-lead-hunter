@@ -3943,6 +3943,17 @@ def create_contract():
         company_field=company_field
     )
 
+    content = content.replace(
+        'name="provider_document" maxlength="30" required',
+        'name="provider_document" maxlength="30" required value="'
+        + html.escape(cnpj_digits(os.getenv("VERTIKA_CNPJ", "")), quote=True)
+        + '"'
+    ).replace(
+        'name="provider_address" maxlength="300"',
+        'name="provider_address" maxlength="300" value="'
+        + html.escape(clean_text(os.getenv("VERTIKA_ADDRESS", ""), 300), quote=True)
+        + '"'
+    )
     return page("Novo contrato", content)
 
 
@@ -6084,8 +6095,14 @@ def create_contract_v2():
         client_document = cnpj_digits(request.form.get("client_document")) or clean_text(request.form.get("client_document"), 30)
         client_email = normalize_email(request.form.get("client_email")) or None
         provider_name = clean_text(request.form.get("provider_name"), 180) or "Vértika Inteligência & Tecnologia"
-        provider_document = clean_text(request.form.get("provider_document"), 30)
-        provider_address = clean_text(request.form.get("provider_address"), 300)
+        provider_document = (
+            clean_text(request.form.get("provider_document"), 30)
+            or cnpj_digits(os.getenv("VERTIKA_CNPJ", ""))
+        )
+        provider_address = (
+            clean_text(request.form.get("provider_address"), 300)
+            or clean_text(os.getenv("VERTIKA_ADDRESS", ""), 300)
+        )
         partner_name = clean_text(request.form.get("partner_name"), 180)
         partner_document = clean_text(request.form.get("partner_document"), 30)
         partner_address = clean_text(request.form.get("partner_address"), 300)
