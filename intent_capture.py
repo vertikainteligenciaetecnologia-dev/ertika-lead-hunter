@@ -183,11 +183,14 @@ def register_intent_capture(app, db, Campaign, Lead, current_user, page,
             detail="""
             <div class="panel"><h3>{name}</h3><p>Recebidos: <b>{count}</b> / {target} · Duplicados: {dupes} · Sem consentimento: {no}</p>
             <p class="muted">Fonte prevista: {provider}. A conexão real depende de credenciais oficiais e autorização da plataforma.</p>
+            <p><a class="btn btn-primary" href="{meta_url}">Configurar formulário Meta</a> · <a href="{csv_url}">Importar CSV autorizado</a></p>
             <div class="table-wrap"><table><thead><tr><th>Nome</th><th>Contato</th><th>Origem</th><th>Status</th></tr></thead><tbody>{rows}</tbody></table></div></div>
             """.format(name=html.escape(chosen.name),count=int(p.get("captured_count",0)),
                 target=int(p.get("target_count",0)),dupes=int(p.get("duplicate_count",0)),
                 no=int(p.get("no_consent_count",0)),provider=html.escape(str(p.get("provider",""))),
-                rows=rows or "<tr><td colspan='4'>Nenhum lead recebido ainda.</td></tr>")
+                rows=rows or "<tr><td colspan='4'>Nenhum lead recebido ainda.</td></tr>",
+                meta_url=url_for("configure_meta_lead_ads",campaign_id=chosen.id),
+                csv_url=url_for("intent_capture_csv_form",campaign_id=chosen.id))
         return page("Captação por intenção",form+detail+"<h3>Funis de intenção</h3>"+(cards or "<p>Nenhum funil criado.</p>"),actor)
 
     @app.route("/master/captacao-intencao/<int:campaign_id>/importar-csv",methods=["POST"])
