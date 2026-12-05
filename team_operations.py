@@ -8,7 +8,7 @@ def register_team_operations(
     app, db, User, Lead, ContactLog, Company, current_user, current_company,
     roles_required, login_required, page, csrf_field, clean_text,
     normalize_phone, utc_now, audit, safe_int, parse_date, format_money,
-    lead_status_badge, ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR
+    lead_status_badge, navigation_items, ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR
 ):
     class AttendancePunch(db.Model):
         __tablename__ = "attendance_punches"
@@ -495,7 +495,6 @@ def register_team_operations(
         """.format(csrf_field(), __import__("html").escape(target.name,quote=True), __import__("html").escape(target.email,quote=True)), actor)
 
     # Complementa a navegação sem remover as rotas existentes.
-    original_navigation = app.view_functions.get("__unused_navigation")
     def add_team_navigation(user):
         items = navigation_items_original(user)
         if user.role == ROLE_COLLABORATOR:
@@ -506,8 +505,9 @@ def register_team_operations(
             items += [("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales")]
         return items
 
-    # Preserve o gerador original de menu passado pelo módulo chamador.
-    app.config["VERTIKA_TEAM_NAVIGATION"] = add_team_navigation
+    # Preserva e amplia o menu original, sem remover os itens existentes.
+    navigation_items_original = navigation_items
+    navigation_items.__globals__["navigation_items"] = add_team_navigation
 
     original_dashboard = app.view_functions["dashboard"]
     def dashboard_with_team_data(*args, **kwargs):
