@@ -419,6 +419,29 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
 
 
+
+    def test_company_admin_can_set_fixed_one_hour_lunch_window(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/equipe/ponto")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/equipe/ponto",
+            data={
+                "_csrf_token": token,
+                "lunch_mode": "fixed",
+                "fixed_lunch_start": "12:00",
+                "fixed_lunch_end": "13:00",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        policy = hunter.TEAM_MODELS["CompanyTeamPolicy"].query.filter_by(
+            company_id=self.company_a.id
+        ).one()
+        self.assertEqual(policy.lunch_mode, "fixed")
+        self.assertEqual(policy.lunch_minutes, 60)
+        self.assertEqual(policy.fixed_lunch_start, "12:00")
+        self.assertEqual(policy.fixed_lunch_end, "13:00")
+
     def test_lunch_return_requires_full_sixty_minutes(self):
         self.login_as(self.collab_a)
         now = hunter.utc_now()
