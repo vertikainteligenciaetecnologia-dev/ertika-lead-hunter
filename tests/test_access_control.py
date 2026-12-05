@@ -1518,6 +1518,35 @@ class AccessControlTests(unittest.TestCase):
         self.assertFalse(lead.consent_share)
 
 
+
+    def test_legacy_finance_campaign_migration_corrects_only_finance_labels(self):
+        finance = hunter.Campaign(
+            name="Captação automática — Redução de juros",
+            segment="Redução de juros",
+            offer="Prospecção empresarial",
+            description="Funil independente criado pela Captação Automática do Master.",
+            target_profile=json.dumps({"region": "São Paulo", "source": "Google Places API"}),
+            status="Ativa",
+        )
+        retail = hunter.Campaign(
+            name="Captação automática — Salão de beleza",
+            segment="Salão de beleza",
+            offer="Prospecção empresarial",
+            description="Prospecção multissetorial",
+            target_profile=json.dumps({"region": "São Paulo"}),
+            status="Ativa",
+        )
+        hunter.db.session.add_all([finance, retail])
+        hunter.db.session.commit()
+        changed = hunter.migrate_legacy_finance_campaign_labels()
+        self.assertEqual(changed, 1)
+        self.assertEqual(finance.offer, "Juros e financiamentos")
+        profile = json.loads(finance.target_profile)
+        self.assertEqual(profile["region"], "São Paulo")
+        self.assertEqual(profile["source"], "Formulário público com consentimento")
+        self.assertTrue(profile["requires_opt_in"])
+        self.assertEqual(retail.offer, "Prospecção empresarial")
+
     def test_finance_campaign_uses_dedicated_financing_fields(self):
         campaign = hunter.Campaign(
             name="Revisão de financiamento", segment="Redução de juros",
