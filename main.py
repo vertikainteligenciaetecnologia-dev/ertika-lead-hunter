@@ -675,7 +675,7 @@ def csrf_field():
 @app.before_request
 def protect_post_requests():
     # O webhook de integração usa autenticação Bearer própria.
-    if request.endpoint == "api_capture_lead":
+    if request.endpoint in ("api_capture_lead", "asaas_billing_webhook"):
         return
 
     if request.method == "POST":
@@ -6299,6 +6299,17 @@ def create_contract_v2():
             "technology_services",
             {"provider_name": "Vértika Inteligência & Tecnologia"}
         ))
+    )
+    content = content.replace(
+        'name="provider_document" maxlength="30" required',
+        'name="provider_document" maxlength="30" required value="'
+        + html.escape(cnpj_digits(os.getenv("VERTIKA_CNPJ", "")), quote=True)
+        + '"'
+    ).replace(
+        'name="provider_address" maxlength="300"',
+        'name="provider_address" maxlength="300" value="'
+        + html.escape(clean_text(os.getenv("VERTIKA_ADDRESS", ""), 300), quote=True)
+        + '"'
     )
     return page("Novo contrato", content, actor)
 
