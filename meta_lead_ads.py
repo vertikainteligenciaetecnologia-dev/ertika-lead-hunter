@@ -113,7 +113,14 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
             return "invalid"
 
         share_field = str(config.get("meta_share_field") or "").lower()
-        share_consent = bool(share_field and affirmative(fields.get(share_field)))
+        share_consent_text = clean_text(config.get("meta_share_consent_text"), 1500)
+        share_consent = bool(
+            share_field and share_consent_text
+            and affirmative(fields.get(share_field))
+        )
+        consent_evidence = "Contato: " + consent_text
+        if share_consent:
+            consent_evidence += "\\nCompartilhamento: " + share_consent_text
         data = {
             "provider": "Meta Lead Ads",
             "meta_form_id": str(form_id or ""),
@@ -141,7 +148,7 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
             notes="Lead recebido por formulário Meta. Consentimento de contato conferido no campo configurado.",
             consent_contact=True,
             consent_share=share_consent,
-            consent_text=consent_text,
+            consent_text=consent_evidence,
             consent_at=utc_now(),
             created_at=utc_now(),
             updated_at=utc_now(),
@@ -173,8 +180,13 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
             config["meta_consent_field"] = clean_text(request.form.get("consent_field"), 100).lower()
             config["meta_consent_text"] = clean_text(request.form.get("consent_text"), 1500)
             config["meta_share_field"] = clean_text(request.form.get("share_field"), 100).lower()
-            if not config["meta_form_id"] or not config["meta_consent_field"] or not config["meta_consent_text"]:
-                flash("Informe o ID do formulário, o campo de consentimento e o texto de autorização.", "warning")
+            config["meta_share_consent_text"] = clean_text(
+                request.form.get("share_consent_text"), 1500
+            )
+            if (not config["meta_form_id"] or not config["meta_consent_field"]
+                    or not config["meta_consent_text"]
+                    or (config["meta_share_field"] and not config["meta_share_consent_text"])):
+                flash("Informe o formulário e a autorização de contato. Se habilitar compartilhamento, informe também o campo e o texto específico dessa autorização.", "warning")
             else:
                 campaign.qualification_questions = json.dumps(config, ensure_ascii=False)
                 campaign.updated_at = utc_now()
@@ -195,6 +207,8 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         <textarea name="consent_text" required>{consent_text}</textarea>
         <label>Campo separado para autorização de compartilhamento (opcional)</label>
         <input name="share_field" value="{share_field}" placeholder="ex.: autorizo_compartilhamento">
+        <label>Texto exato da autorização de compartilhamento (obrigatório se o campo acima for usado)</label>
+        <textarea name="share_consent_text">{share_consent_text}</textarea>
         <button class="btn btn-primary">Salvar vínculo do formulário</button></form></div>
         <div class="panel"><b>Configuração necessária no ambiente do serviço:</b>
         <ul><li>META_APP_SECRET</li><li>META_VERIFY_TOKEN</li><li>META_PAGE_ACCESS_TOKEN</li><li>META_GRAPH_API_VERSION (padrão v27.0)</li></ul>
@@ -205,6 +219,7 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
             consent_field=clean_text(config.get("meta_consent_field"),100),
             consent_text=clean_text(config.get("meta_consent_text"),1500),
             share_field=clean_text(config.get("meta_share_field"),100),
+            share_consent_text=clean_text(config.get("meta_share_consent_text"),1500),
         )
         return page("Configurar Meta Lead Ads", content, current_user())
 
