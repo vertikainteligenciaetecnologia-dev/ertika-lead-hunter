@@ -5807,6 +5807,9 @@ def add_missing_columns():
             "contract_start": "DATE",
             "contract_end": "DATE"
         },
+        "subscription_orders": {
+            "payment_method": "VARCHAR(24) DEFAULT 'PIX'"
+        },
         "contracts": {
             "template_type": "VARCHAR(60)",
             "client_name": "VARCHAR(180)",
