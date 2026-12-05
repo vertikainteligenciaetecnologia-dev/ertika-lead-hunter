@@ -42,7 +42,7 @@ class OSMFailoverTests(unittest.TestCase):
         self.assertEqual(rows[0]["name"], "Empresa Teste")
         self.assertEqual(urlopen.call_count, 2)
         self.assertIn(osm_provider.OVERPASS_URLS[1], urlopen.call_args_list[1].args[0].full_url)
-        self.assertIn(b"around:12000,-23.55,-46.63", urlopen.call_args_list[1].args[0].data)
+        self.assertIn(b"around%3A12000%2C-23.55%2C-46.63", urlopen.call_args_list[1].args[0].data)
 
 
 if __name__ == "__main__":
