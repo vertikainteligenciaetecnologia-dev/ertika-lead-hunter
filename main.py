@@ -6468,6 +6468,422 @@ def sign_contract_provider(contract_id):
     return redirect(url_for("contract_detail", contract_id=contract.id))
 
 
+
+# ============================================================
+# PLANOS COMERCIAIS E PAGAMENTO ONLINE
+# ============================================================
+
+DEFAULT_PRICING_PLANS = [
+    {
+        "code": "basico",
+        "name": "Básico",
+        "description": "Para empresas pequenas que querem organizar a captação e o atendimento.",
+        "monthly_price": 197.00,
+        "included_leads": 20,
+        "extra_lead_price": 12.00,
+        "max_users": 2,
+        "max_campaigns": 1,
+        "sort_order": 1,
+        "features": [
+            "Até 20 leads captados por mês",
+            "1 campanha ativa",
+            "Até 2 usuários",
+            "Funil de atendimento e histórico",
+            "Formulário público de captação",
+            "Relatórios essenciais",
+            "Suporte pela Central"
+        ]
+    },
+    {
+        "code": "intermediario",
+        "name": "Intermediário",
+        "description": "Para equipes em crescimento que precisam de mais campanhas e acompanhamento.",
+        "monthly_price": 397.00,
+        "included_leads": 60,
+        "extra_lead_price": 9.00,
+        "max_users": 5,
+        "max_campaigns": 3,
+        "sort_order": 2,
+        "features": [
+            "Até 60 leads captados por mês",
+            "Até 3 campanhas ativas",
+            "Até 5 usuários",
+            "Tudo do Básico",
+            "Distribuição e acompanhamento de leads",
+            "Relatórios de conversão e qualificação",
+            "Integrações por webhook e importação CSV",
+            "Suporte prioritário pela Central"
+        ]
+    },
+    {
+        "code": "avancado",
+        "name": "Avançado",
+        "description": "Para operações com vários segmentos, campanhas e equipe comercial.",
+        "monthly_price": 797.00,
+        "included_leads": 150,
+        "extra_lead_price": 7.00,
+        "max_users": 15,
+        "max_campaigns": 10,
+        "sort_order": 3,
+        "features": [
+            "Até 150 leads captados por mês",
+            "Até 10 campanhas ativas",
+            "Até 15 usuários",
+            "Tudo do Intermediário",
+            "Visão gerencial e relatórios avançados",
+            "Múltiplos segmentos e campanhas",
+            "Acompanhamento prioritário de implantação",
+            "Suporte prioritário pela Central"
+        ]
+    }
+]
+
+
+def ensure_default_pricing_plans():
+    for item in DEFAULT_PRICING_PLANS:
+        plan = PricingPlan.query.filter_by(code=item["code"]).first()
+        if not plan:
+            plan = PricingPlan(
+                code=item["code"],
+                name=item["name"],
+                description=item["description"],
+                monthly_price=item["monthly_price"],
+                included_leads=item["included_leads"],
+                extra_lead_price=item["extra_lead_price"],
+                max_users=item["max_users"],
+                max_campaigns=item["max_campaigns"],
+                features_json=json.dumps(item["features"], ensure_ascii=False),
+                active=True,
+                sort_order=item["sort_order"]
+            )
+            db.session.add(plan)
+    db.session.commit()
+
+
+def plan_features(plan):
+    try:
+        values = json.loads(plan.features_json or "[]")
+        return values if isinstance(values, list) else []
+    except (ValueError, TypeError):
+        return []
+
+
+def asaas_request(path, payload):
+    api_key = os.getenv("ASAAS_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("Pagamento ainda não configurado: falta ASAAS_API_KEY.")
+    base_url = os.getenv(
+        "ASAAS_BASE_URL", "https://api-sandbox.asaas.com/v3"
+    ).strip().rstrip("/")
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        base_url + path,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "access_token": api_key,
+            "User-Agent": "VertikaLeadHunter/1.0"
+        },
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:1200]
+        logger.error("Asaas HTTP %s: %s", exc.code, detail)
+        raise RuntimeError("O provedor recusou a solicitação de pagamento. Revise os dados e a configuração.") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        logger.exception("Falha de comunicação com Asaas.")
+        raise RuntimeError("Não foi possível conectar ao provedor de pagamento. Tente novamente.") from exc
+
+
+@app.route("/planos")
+@login_required
+def pricing_plans():
+    ensure_default_pricing_plans()
+    actor = current_user()
+    plans = PricingPlan.query.filter_by(active=True).order_by(PricingPlan.sort_order).all()
+    company = current_company()
+    current_plan = company.plan_name if company else ""
+    cards = ""
+    for plan in plans:
+        features = "".join(
+            "<li>" + html.escape(str(feature)) + "</li>"
+            for feature in plan_features(plan)
+        )
+        is_current = bool(company and current_plan.lower() == plan.name.lower())
+        button = (
+            '<span class="badge">Plano atual</span>'
+            if is_current else
+            (
+                '<form method="post" action="' + url_for("start_plan_checkout", plan_id=plan.id) + '">'
+                + csrf_field()
+                + '<button class="btn btn-primary" type="submit">Fazer upgrade</button></form>'
+                if actor.role == ROLE_ADMIN and company else
+                '<span class="muted">Solicite ao administrador da empresa</span>'
+            )
+        )
+        cards += """
+        <div class="panel" style="min-width:240px;flex:1">
+          <h2>{name}</h2><p>{description}</p>
+          <div style="font-size:28px;font-weight:800">{price}<small>/mês</small></div>
+          <p>{included} leads incluídos · {extra} por lead adicional</p>
+          <ul>{features}</ul>{button}
+        </div>
+        """.format(
+            name=html.escape(plan.name),
+            description=html.escape(plan.description or ""),
+            price=format_money(plan.monthly_price),
+            included=plan.included_leads,
+            extra=format_money(plan.extra_lead_price),
+            features=features,
+            button=button
+        )
+    current = ""
+    if company:
+        current = """
+        <div class="panel">
+          <b>Plano contratado:</b> {name} · {price}/mês
+          <p>Limite configurado: {limit} leads por mês.</p>
+        </div>
+        """.format(
+            name=html.escape(company.plan_name or "Não definido"),
+            price=format_money(company.monthly_fee),
+            limit=company.lead_limit or 0
+        )
+    orders = ""
+    if company:
+        recent = SubscriptionOrder.query.filter_by(company_id=company.id).order_by(
+            SubscriptionOrder.created_at.desc()
+        ).limit(8).all()
+        if recent:
+            orders = "<div class='panel'><h3>Histórico de pagamentos e upgrades</h3><table><tr><th>Data</th><th>Valor</th><th>Status</th><th>Checkout</th></tr>"
+            for order in recent:
+                link = (
+                    '<a href="' + html.escape(order.checkout_url, quote=True) + '" target="_blank" rel="noopener">Abrir</a>'
+                    if order.checkout_url and order.status == "PENDING" else "-"
+                )
+                orders += "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+                    order.created_at.strftime("%d/%m/%Y %H:%M"),
+                    format_money(order.amount),
+                    html.escape(order.status),
+                    link
+                )
+            orders += "</table></div>"
+    content = """
+    <div class="panel">
+      <h2>Planos Vértika Lead Hunter</h2>
+      <p>Escolha o plano adequado ao volume da sua operação. O pagamento é processado em ambiente seguro do Asaas, com Pix ou cartão de crédito.</p>
+      <p><b>Importante:</b> os leads incluídos são oportunidades captadas e registradas no sistema; não representam promessa de vendas, exclusividade ou quantidade garantida de contatos qualificados. Verba de anúncios e serviços de mídia não estão incluídos.</p>
+    </div>
+    {current}
+    <div style="display:flex;gap:16px;flex-wrap:wrap">{cards}</div>
+    {orders}
+    <div class="panel"><b>Precisa de ajuda?</b><p>Fale com a Central Vértika pelo WhatsApp <a href="https://wa.me/5511948944355" target="_blank" rel="noopener">11 94894-4355</a> ou pelo e-mail vertikainteligenciaetecnologia@gmail.com.</p></div>
+    """.format(current=current, cards=cards, orders=orders)
+    return page("Planos e upgrade", content, actor)
+
+
+@app.route("/admin/planos", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def manage_pricing_plans():
+    ensure_default_pricing_plans()
+    if request.method == "POST":
+        plan_id = safe_int(request.form.get("plan_id"))
+        plan = db.session.get(PricingPlan, plan_id) if plan_id else None
+        if not plan:
+            abort(404)
+        name = clean_text(request.form.get("name"), 100)
+        price = money_value(request.form.get("monthly_price"))
+        included = safe_int(request.form.get("included_leads"))
+        extra = money_value(request.form.get("extra_lead_price"))
+        users = safe_int(request.form.get("max_users"))
+        campaigns = safe_int(request.form.get("max_campaigns"))
+        features = [
+            clean_text(line, 180)
+            for line in request.form.get("features", "").splitlines()
+            if clean_text(line, 180)
+        ][:20]
+        if not name or price <= 0 or included is None or included < 0 or extra < 0 or users is None or users < 1 or campaigns is None or campaigns < 1:
+            flash("Revise nome, preço e limites do plano.", "warning")
+            return redirect(url_for("manage_pricing_plans"))
+        plan.name = name
+        plan.description = clean_text(request.form.get("description"), 500)
+        plan.monthly_price = price
+        plan.included_leads = included
+        plan.extra_lead_price = extra
+        plan.max_users = users
+        plan.max_campaigns = campaigns
+        plan.features_json = json.dumps(features, ensure_ascii=False)
+        plan.active = request.form.get("active") == "yes"
+        audit("PLANO_COMERCIAL_ATUALIZADO", plan.name, user_id=current_user().id)
+        db.session.commit()
+        flash("Plano atualizado. O novo preço vale para novas contratações; pedidos já criados preservam o valor registrado.", "success")
+        return redirect(url_for("manage_pricing_plans"))
+
+    records = PricingPlan.query.order_by(PricingPlan.sort_order).all()
+    forms = ""
+    for plan in records:
+        forms += """
+        <div class="panel">
+          <h3>{name}</h3>
+          <form method="post">{csrf}<input type="hidden" name="plan_id" value="{id}">
+            <label>Nome</label><input name="name" value="{name}" required>
+            <label>Descrição</label><input name="description" value="{description}">
+            <label>Mensalidade (R$)</label><input name="monthly_price" value="{price}" required>
+            <label>Leads incluídos por mês</label><input type="number" min="0" name="included_leads" value="{included}">
+            <label>Preço por lead adicional (R$)</label><input name="extra_lead_price" value="{extra}">
+            <label>Máximo de usuários</label><input type="number" min="1" name="max_users" value="{users}">
+            <label>Máximo de campanhas</label><input type="number" min="1" name="max_campaigns" value="{campaigns}">
+            <label>Recursos (um por linha)</label><textarea name="features" rows="6">{features}</textarea>
+            <label>Status</label><select name="active"><option value="yes" {yes}>Publicado</option><option value="no" {no}>Oculto</option></select>
+            <button class="btn btn-primary" type="submit">Salvar alterações</button>
+          </form>
+        </div>
+        """.format(
+            id=plan.id, name=html.escape(plan.name, quote=True),
+            description=html.escape(plan.description or "", quote=True),
+            price=str(plan.monthly_price).replace(".", ","),
+            included=plan.included_leads,
+            extra=str(plan.extra_lead_price).replace(".", ","),
+            users=plan.max_users, campaigns=plan.max_campaigns,
+            features=html.escape("\n".join(plan_features(plan))),
+            yes="selected" if plan.active else "",
+            no="selected" if not plan.active else "",
+            csrf=csrf_field()
+        )
+    return page("Editar planos comerciais", forms)
+
+
+@app.route("/planos/<int:plan_id>/checkout", methods=["POST"])
+@login_required
+@roles_required(ROLE_ADMIN)
+def start_plan_checkout(plan_id):
+    ensure_default_pricing_plans()
+    actor = current_user()
+    company = current_company()
+    plan = db.session.get(PricingPlan, plan_id)
+    if not company or not plan or not plan.active:
+        abort(404)
+    if not company.email or not company.document or not valid_cnpj(company.document):
+        flash("Complete o CNPJ válido e o e-mail da empresa no cadastro antes de contratar online.", "warning")
+        return redirect(url_for("pricing_plans"))
+    if company.plan_name and company.plan_name.lower() == plan.name.lower():
+        flash("Esta empresa já está neste plano.", "info")
+        return redirect(url_for("pricing_plans"))
+    external_reference = "VH-{}-{}".format(company.id, secrets.token_hex(12))
+    order = SubscriptionOrder(
+        company_id=company.id,
+        plan_id=plan.id,
+        external_reference=external_reference,
+        amount=plan.monthly_price,
+        status="CREATING"
+    )
+    db.session.add(order)
+    db.session.commit()
+    payload = {
+        "billingTypes": ["PIX", "CREDIT_CARD"],
+        "chargeTypes": ["RECURRENT"],
+        "externalReference": external_reference,
+        "callback": {
+            "successUrl": url_for("pricing_plans", _external=True),
+            "cancelUrl": url_for("pricing_plans", _external=True),
+            "expiredUrl": url_for("pricing_plans", _external=True)
+        },
+        "items": [{
+            "name": "Plano " + plan.name + " — Vértika Lead Hunter",
+            "description": plan.description or "Assinatura mensal da plataforma",
+            "quantity": 1,
+            "value": float(plan.monthly_price)
+        }],
+        "customerData": {
+            "name": company.trade_name or company.name,
+            "email": company.email,
+            "cpfCnpj": company.document,
+            "phone": normalize_phone(company.phone) or None
+        },
+        "subscription": {"cycle": "MONTHLY"}
+    }
+    payload["customerData"] = {
+        key: value for key, value in payload["customerData"].items()
+        if value
+    }
+    try:
+        result = asaas_request("/checkouts", payload)
+        checkout_id = clean_text(result.get("id"), 100)
+        if not checkout_id:
+            raise RuntimeError("O provedor não retornou o identificador do checkout.")
+        sandbox = "sandbox." in os.getenv("ASAAS_BASE_URL", "https://api-sandbox.asaas.com/v3")
+        host = "https://sandbox.asaas.com" if sandbox else "https://asaas.com"
+        order.checkout_id = checkout_id
+        order.checkout_url = host + "/checkoutSession/show?id=" + quote(checkout_id)
+        order.status = "PENDING"
+        db.session.commit()
+        audit("CHECKOUT_PLANO_CRIADO", plan.name, company_id=company.id, user_id=actor.id)
+        db.session.commit()
+        return redirect(order.checkout_url)
+    except Exception as exc:
+        db.session.rollback()
+        order = db.session.get(SubscriptionOrder, order.id)
+        if order:
+            order.status = "ERROR"
+            db.session.commit()
+        logger.exception("Não foi possível criar checkout do plano.")
+        flash(str(exc) if isinstance(exc, RuntimeError) else "Não foi possível criar o checkout. Tente novamente.", "warning")
+        return redirect(url_for("pricing_plans"))
+
+
+@app.route("/webhooks/asaas", methods=["POST"])
+def asaas_billing_webhook():
+    expected = os.getenv("ASAAS_WEBHOOK_TOKEN", "").strip()
+    received = request.headers.get("asaas-access-token", "").strip()
+    if not expected or not received or not secrets.compare_digest(expected, received):
+        abort(401)
+    payload = request.get_json(silent=True) or {}
+    event_id = clean_text(payload.get("id"), 120)
+    event_type = clean_text(payload.get("event"), 100)
+    if not event_id:
+        return jsonify({"ok": False, "error": "missing_event_id"}), 400
+    if BillingWebhookEvent.query.filter_by(provider_event_id=event_id).first():
+        return jsonify({"ok": True, "duplicate": True})
+    checkout = payload.get("checkout") or payload.get("payment") or {}
+    external_reference = clean_text(
+        checkout.get("externalReference") or payload.get("externalReference"), 120
+    )
+    checkout_id = clean_text(checkout.get("id") or payload.get("checkoutId"), 100)
+    order = None
+    if external_reference:
+        order = SubscriptionOrder.query.filter_by(external_reference=external_reference).first()
+    if not order and checkout_id:
+        order = SubscriptionOrder.query.filter_by(checkout_id=checkout_id).first()
+    db.session.add(BillingWebhookEvent(
+        provider_event_id=event_id,
+        event_type=event_type,
+        payload_hash=hashlib.sha256(request.get_data() or b"").hexdigest()
+    ))
+    if order and event_type == "CHECKOUT_PAID" and order.status != "PAID":
+        plan = db.session.get(PricingPlan, order.plan_id)
+        company = db.session.get(Company, order.company_id)
+        if plan and company:
+            order.status = "PAID"
+            order.paid_at = utc_now()
+            company.plan_name = plan.name
+            company.monthly_fee = plan.monthly_price
+            company.lead_limit = plan.included_leads
+            audit(
+                "UPGRADE_PAGO_CONFIRMADO",
+                plan.name + " — " + format_money(plan.monthly_price),
+                company_id=company.id
+            )
+    elif order and event_type in ("CHECKOUT_CANCELED", "CHECKOUT_EXPIRED"):
+        order.status = event_type
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
 # Reaproveita os endereços já usados no menu e em testes, substituindo
 # somente a implementação das duas telas antigas de contratos.
 app.view_functions["contracts"] = roles_required(ROLE_MASTER, ROLE_ADMIN)(contracts_v2)
