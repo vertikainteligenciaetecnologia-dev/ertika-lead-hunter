@@ -298,7 +298,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(hunter.money_value("R$ 1.234,56"), 1234.56)
 
     def test_contract_form_creates_a_real_contract(self):
-        self.login_as(self.admin_a)
+        self.login_as(self.master)
         page = self.client.get("/contratos/novo")
         self.assertEqual(page.status_code, 200)
         token = self.csrf_from(page)
@@ -306,6 +306,7 @@ class AccessControlTests(unittest.TestCase):
             "/contratos/novo",
             data={
                 "_csrf_token": token,
+                "company_id": str(self.company_a.id),
                 "title": "Contrato de teste",
                 "client_document": "12345678901",
                 "provider_document": "12345678000195",
@@ -323,13 +324,14 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(contract.amount, 123.45)
 
     def test_contract_form_rejects_forged_status(self):
-        self.login_as(self.admin_a)
+        self.login_as(self.master)
         page = self.client.get("/contratos/novo")
         token = self.csrf_from(page)
         response = self.client.post(
             "/contratos/novo",
             data={
                 "_csrf_token": token,
+                "company_id": str(self.company_a.id),
                 "title": "Contrato inválido",
                 "status": "APROVADO_POR_FORA",
                 "amount": "100,00",
@@ -1342,13 +1344,14 @@ class AccessControlTests(unittest.TestCase):
         self.assertIn("CNPJ inválido", response.get_json()["error"])
 
     def test_contract_model_creates_secure_share_link_and_two_party_signatures(self):
-        self.login_as(self.admin_a)
+        self.login_as(self.master)
         page = self.client.get("/contratos/novo")
         self.assertEqual(page.status_code, 200)
         self.assertIn("CONFIDENCIALIDADE".encode("utf-8"), page.data)
         token = self.csrf_from(page)
         response = self.client.post("/contratos/novo", data={
             "_csrf_token": token,
+                "company_id": str(self.company_a.id),
             "template_type": "technology_services",
             "title": "Prestação de serviços — teste",
             "client_name": "Cliente Exemplo Ltda.",
@@ -1420,7 +1423,7 @@ class AccessControlTests(unittest.TestCase):
         hunter.db.session.commit()
         self.login_as(self.admin_a)
         response = self.client.get(f"/contratos/{other.id}")
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 404)
 
 
     def test_alphanumeric_cnpj_checksum_is_supported(self):
@@ -1487,11 +1490,12 @@ class AccessControlTests(unittest.TestCase):
 
 
     def test_contract_cannot_be_sent_without_identification_of_both_parties(self):
-        self.login_as(self.admin_a)
+        self.login_as(self.master)
         page = self.client.get("/contratos/novo")
         token = self.csrf_from(page)
         response = self.client.post("/contratos/novo", data={
             "_csrf_token": token,
+                "company_id": str(self.company_a.id),
             "template_type": "technology_services",
             "title": "Contrato sem identificação",
             "client_name": "Cliente sem documento",
@@ -1682,7 +1686,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertIsNone(second.company_id)
 
     def test_contract_form_prefills_provider_identity_from_environment(self):
-        self.login_as(self.admin_a)
+        self.login_as(self.master)
         old_cnpj = os.environ.get("VERTIKA_CNPJ")
         old_address = os.environ.get("VERTIKA_ADDRESS")
         os.environ["VERTIKA_CNPJ"] = "12ABC34501DE35"
@@ -1896,6 +1900,28 @@ class AccessControlTests(unittest.TestCase):
             hunter.Lead.query.filter_by(phone="11988887777").count(),
             0,
         )
+
+
+    def test_company_admin_cannot_create_contracts_and_only_sees_sent_ones(self):
+        draft = hunter.Contract(
+            company_id=self.company_a.id,
+            title="Rascunho interno Vértika",
+            status="Rascunho",
+        )
+        sent = hunter.Contract(
+            company_id=self.company_a.id,
+            title="Contrato encaminhado",
+            status="Enviado",
+            sent_at=hunter.utc_now(),
+        )
+        hunter.db.session.add_all([draft, sent])
+        hunter.db.session.commit()
+        self.login_as(self.admin_a)
+        self.assertEqual(self.client.get("/contratos/novo").status_code, 403)
+        response = self.client.get("/contratos")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Contrato encaminhado".encode("utf-8"), response.data)
+        self.assertNotIn("Rascunho interno Vértika".encode("utf-8"), response.data)
 
 
 if __name__ == "__main__":
