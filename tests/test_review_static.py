@@ -19,13 +19,13 @@ class ReviewStaticChecks(unittest.TestCase):
     def test_login_selector_has_all_visible_roles(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         match = re.search(
-            r'<select\\s+name="role"[^>]*>(.*?)</select>',
+            r'<select\s+name="role"[^>]*>(.*?)</select>',
             source,
             flags=re.DOTALL,
         )
         self.assertIsNotNone(match, "Seletor de perfil não encontrado na tela de login.")
         selector = match.group(0)
-        self.assertRegex(selector, r'\\bsize="4"')
+        self.assertRegex(selector, r'\bsize="4"')
         for value in ("MASTER", "COMPANY_ADMIN", "COLLABORATOR"):
             with self.subTest(role=value):
                 self.assertIn(f'value="{value}"', selector)
