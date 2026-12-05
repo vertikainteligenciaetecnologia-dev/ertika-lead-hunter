@@ -6971,8 +6971,8 @@ def pricing_plans():
                 '<form method="post" action="' + url_for("start_plan_checkout", plan_id=plan.id) + '">'
                 + csrf_field()
                 + '<button class="btn btn-primary" type="submit">Fazer upgrade</button></form>'
-                if actor.role == ROLE_MASTER and company else
-                '<span class="muted">A contratação e os upgrades são gerenciados pela Vértika.</span>'
+                if actor.role == ROLE_ADMIN and company else
+                '<span class="muted">A contratação é gerenciada pelo administrador da empresa.</span>'
             )
         )
         cards += """
