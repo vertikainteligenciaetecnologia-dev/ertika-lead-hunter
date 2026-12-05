@@ -652,9 +652,7 @@ def register_team_operations(
         return redirect(url_for("dashboard") + "#funil-empresa")
 
     def add_team_navigation(user):
-        # Menu do colaborador segue a ordem definida no painel; ajuda fica sempre no fim.
-        base = navigation_items_original(user)
-        help_item = next((item for item in base if item[1] == "help_center"), ("Central de Ajuda", "help_center"))
+        # Navegação agrupada por assunto; a Central de Ajuda fica sempre no final.
         if user.role == ROLE_COLLABORATOR:
             return [
                 ("Painel", "dashboard"),
@@ -664,23 +662,65 @@ def register_team_operations(
                 ("Calculadora", "basic_calculator"),
                 ("Calculadora de redução de juros", "interest_calculator"),
                 ("Meu controle de ponto", "collaborator_time_clock"),
-                help_item,
+                ("Central de Ajuda", "help_center"),
             ]
         if user.role == ROLE_ADMIN:
-            items = [item for item in base if item[1] not in ("global_search", "help_center")]
-            items += [
+            return [
+                ("Painel", "dashboard"),
+                ("LEADS E ATENDIMENTO", "__section__"),
+                ("Leads", "leads"),
                 ("Distribuir leads", "company_distribute_leads"),
                 ("Funil da empresa", "company_funnel"),
+                ("Agenda de retornos", "followup_agenda"),
+                ("CAMPANHAS", "__section__"),
+                ("Campanhas", "campaigns"),
+                ("EQUIPE", "__section__"),
+                ("Equipe", "users"),
                 ("Controle de ponto", "team_attendance"),
                 ("Vendas da equipe", "team_sales"),
+                ("CONTRATOS E FINANCEIRO", "__section__"),
+                ("Contratos", "contracts"),
                 ("Cobranças dos clientes", "customer_charges"),
+                ("Financeiro", "finance"),
+                ("Planos da plataforma", "pricing_plans"),
+                ("FERRAMENTAS", "__section__"),
+                ("Calculadora", "basic_calculator"),
+                ("Calculadora de redução de juros", "interest_calculator"),
+                ("Central de Ajuda", "help_center"),
             ]
-            return items + [help_item]
         if user.role == ROLE_MASTER:
-            items = [item for item in base if item[1] not in ("global_search", "help_center")]
-            items += [("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales")]
-            return items + [help_item]
-        return [item for item in base if item[1] not in ("global_search", "help_center")] + [help_item]
+            return [
+                ("Painel", "dashboard"),
+                ("LEADS E DISTRIBUIÇÃO", "__section__"),
+                ("Leads", "leads"),
+                ("Distribuição", "routing"),
+                ("Agenda de retornos", "followup_agenda"),
+                ("CAMPANHAS E CAPTAÇÃO", "__section__"),
+                ("Campanhas", "campaigns"),
+                ("Captação automática", "master_lead_automation"),
+                ("Captação por intenção", "master_intent_capture"),
+                ("Integrações", "integrations"),
+                ("EMPRESAS E USUÁRIOS", "__section__"),
+                ("Empresas", "companies"),
+                ("Usuários", "users"),
+                ("CONTRATOS E FINANCEIRO", "__section__"),
+                ("Contratos", "contracts"),
+                ("Financeiro", "finance"),
+                ("Planos da plataforma", "pricing_plans"),
+                ("Editar planos", "manage_pricing_plans"),
+                ("GESTÃO E CONTROLE", "__section__"),
+                ("Controle de ponto", "team_attendance"),
+                ("Vendas da equipe", "team_sales"),
+                ("Auditoria", "audit_page"),
+                ("Dados da Vértika", "master_vertika_profile"),
+                ("FERRAMENTAS", "__section__"),
+                ("Calculadora", "basic_calculator"),
+                ("Calculadora de redução de juros", "interest_calculator"),
+                ("Central de Ajuda", "help_center"),
+            ]
+        base = [item for item in navigation_items_original(user)
+                if item[1] not in ("global_search", "help_center")]
+        return base + [("Central de Ajuda", "help_center")]
 
     # Preserva e amplia o menu original, sem remover os itens existentes.
     navigation_items_original = navigation_items
