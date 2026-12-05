@@ -1167,6 +1167,7 @@ def navigation_items(user):
             ("Distribuição", "routing"),
             ("Campanhas", "campaigns"),
             ("Captação automática", "master_lead_automation"),
+            ("Captação por intenção", "master_intent_capture"),
             ("Integrações", "integrations"),
             ("Auditoria", "audit_page"),
             ("Editar planos", "manage_pricing_plans")
@@ -7012,6 +7013,13 @@ from lead_automation import register_lead_automation
 register_lead_automation(
     app, db, Campaign, Lead, current_user, page, roles_required,
     ROLE_MASTER, clean_text, normalize_phone, utc_now, audit
+)
+
+from intent_capture import register_intent_capture
+register_intent_capture(
+    app, db, Campaign, Lead, current_user, page, roles_required,
+    ROLE_MASTER, clean_text, normalize_phone, normalize_email, utc_now,
+    audit, csrf_field, distribute_one_lead
 )
 
 
