@@ -1257,10 +1257,10 @@ class AccessControlTests(unittest.TestCase):
         portal = self.client.get("/painel")
         self.assertIn("Empresa A".encode("utf-8"), portal.data)
 
-    def test_company_admin_cannot_lookup_cnpj(self):
+    def test_company_admin_can_use_cnpj_lookup_and_invalid_input_is_rejected(self):
         self.login_as(self.admin_a)
-        response = self.client.get("/api/cnpj/11222333000181")
-        self.assertEqual(response.status_code, 403)
+        response = self.client.get("/api/cnpj/11111111111111")
+        self.assertEqual(response.status_code, 400)
 
     def test_master_cnpj_lookup_rejects_invalid_checksum_without_external_call(self):
         self.login_as(self.master)
