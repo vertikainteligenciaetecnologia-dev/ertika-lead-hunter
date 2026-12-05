@@ -603,6 +603,94 @@ def register_team_operations(
         return result.replace("</main>", actions + "</main>", 1)
     app.view_functions["lead_detail"] = lead_detail_with_crm_actions
 
+
+    @app.route("/captura-empresarial", methods=["POST"])
+    def public_business_capture():
+        name = clean_text(request.form.get("name"), 180)
+        business = clean_text(request.form.get("business_name"), 180)
+        phone = normalize_phone(request.form.get("phone"))
+        email = clean_text(request.form.get("email"), 180).lower()
+        segment = clean_text(request.form.get("segment"), 120)
+        city = clean_text(request.form.get("city"), 120)
+        state = clean_text(request.form.get("state"), 80)
+        need = clean_text(request.form.get("need"), 3000)
+        consent = request.form.get("consent_contact") == "yes"
+        share = request.form.get("consent_share") == "yes"
+        if not name or not business or len(phone) < 10 or not segment or not consent:
+            flash("Preencha responsável, empresa, WhatsApp, segmento e autorização de contato.", "warning")
+            return redirect(url_for("landing") + "#prospeccao-empresarial")
+        lead = Lead(
+            company_id=None, name=name, phone=phone, email=email or None,
+            modality=segment, vertical=segment, city=city or None,
+            state=state or None, status="Novo",
+            source="Formulário de prospecção empresarial",
+            notes="Empresa: " + business + ("\nNecessidade: " + need if need else ""),
+            qualification_data=__import__("json").dumps({
+                "business_name": business, "segment": segment, "need": need
+            }, ensure_ascii=False),
+            consent_contact=True, consent_share=share,
+            consent_text="Autorização de contato registrada no formulário empresarial.",
+            consent_at=utc_now(), created_at=utc_now(), updated_at=utc_now()
+        )
+        db.session.add(lead)
+        audit("PROSPECCAO_EMPRESARIAL_RECEBIDA", "Segmento: " + segment, user_id=None)
+        db.session.commit()
+        flash("Interesse empresarial recebido. Nossa equipe poderá entrar em contato.", "success")
+        return redirect(url_for("landing") + "#prospeccao-empresarial")
+
+    original_landing = app.view_functions["landing"]
+    def landing_with_business_form(*args, **kwargs):
+        result = str(original_landing(*args, **kwargs))
+        form = """
+        <section class="public-section" id="prospeccao-empresarial">
+          <div class="panel">
+            <h2>Prospecção empresarial — outros segmentos</h2>
+            <p class="muted">Formulário multissetorial para empresas interessadas em soluções, atendimento e oportunidades comerciais. Este formulário é separado do cadastro de juros e financiamentos.</p>
+            <form method="post" action="{}">
+              {}
+              <div class="grid">
+                <div><label>Nome do responsável *</label><input name="name" maxlength="180" required></div>
+                <div><label>Nome da empresa *</label><input name="business_name" maxlength="180" required></div>
+              </div>
+              <div class="grid">
+                <div><label>WhatsApp com DDD *</label><input name="phone" maxlength="30" required placeholder="(11) 99999-9999"></div>
+                <div><label>E-mail</label><input name="email" type="email" maxlength="180"></div>
+              </div>
+              <label>Segmento da empresa *</label>
+              <select name="segment" required>
+                <option value="">Selecione o segmento</option>
+                <option>Comércio e varejo</option><option>Alimentação e restaurantes</option>
+                <option>Beleza e estética</option><option>Saúde e clínicas</option>
+                <option>Educação</option><option>Imobiliário</option>
+                <option>Automotivo e oficinas</option><option>Pet shops e veterinária</option>
+                <option>Academias e esportes</option><option>Serviços profissionais</option>
+                <option>Tecnologia</option><option>Outro segmento</option>
+              </select>
+              <div class="grid">
+                <div><label>Cidade</label><input name="city" maxlength="120"></div>
+                <div><label>Estado</label><input name="state" maxlength="80"></div>
+              </div>
+              <label>Como podemos ajudar sua empresa?</label><textarea name="need" maxlength="3000" rows="4" placeholder="Conte brevemente o que sua empresa precisa."></textarea>
+              <label class="consent"><input type="checkbox" name="consent_contact" value="yes" required> Autorizo o contato da equipe para tratar desta solicitação.</label>
+              <label class="consent"><input type="checkbox" name="consent_share" value="yes"> Autorizo o compartilhamento dos meus dados com parceiros envolvidos nesta solicitação.</label>
+              <button class="btn btn-primary">Enviar interesse empresarial</button>
+            </form>
+          </div>
+        </section>
+        """.format(url_for("public_business_capture"), csrf_field())
+        return result.replace("</body>", form + "</body>", 1)
+    app.view_functions["landing"] = landing_with_business_form
+
+    original_finance = app.view_functions["finance"]
+    def finance_without_admin_platform_billing(*args, **kwargs):
+        result = str(original_finance(*args, **kwargs))
+        actor = current_user()
+        if actor and actor.role == ROLE_ADMIN:
+            result = result.replace(url_for("create_invoice"), url_for("customer_charges"))
+            result = result.replace(">Nova cobrança</a>", ">Cobranças dos clientes</a>")
+        return result
+    app.view_functions["finance"] = finance_without_admin_platform_billing
+
     return {
         "AttendancePunch": AttendancePunch,
         "CompanyTeamPolicy": CompanyTeamPolicy,
