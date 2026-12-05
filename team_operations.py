@@ -1,5 +1,6 @@
 # Operações da equipe, ponto, leads assumidos e cobranças do CRM.
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from flask import request, redirect, url_for, flash, abort, jsonify
 from sqlalchemy import and_, or_
 
@@ -10,6 +11,13 @@ def register_team_operations(
     normalize_phone, utc_now, audit, safe_int, parse_date, format_money,
     lead_status_badge, navigation_items, ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR
 ):
+    SAO_PAULO = ZoneInfo("America/Sao_Paulo")
+
+    def local_datetime(value):
+        if value is None:
+            return None
+        return value.replace(tzinfo=timezone.utc).astimezone(SAO_PAULO)
+
     class AttendancePunch(db.Model):
         __tablename__ = "attendance_punches"
         id = db.Column(db.Integer, primary_key=True)
@@ -75,8 +83,10 @@ def register_team_operations(
         return lead
 
     def today_punches(user_id):
-        start = datetime.combine(utc_now().date(), datetime.min.time())
-        end = start + timedelta(days=1)
+        local_today = local_datetime(utc_now()).date()
+        local_start = datetime.combine(local_today, datetime.min.time()).replace(tzinfo=SAO_PAULO)
+        start = local_start.astimezone(timezone.utc).replace(tzinfo=None)
+        end = (local_start + timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
         return AttendancePunch.query.filter(
             AttendancePunch.user_id == user_id,
             AttendancePunch.punched_at >= start,
@@ -155,10 +165,11 @@ def register_team_operations(
                 flash("Registro fora da sequência permitida. Confira seu ponto de hoje.", "warning")
                 return redirect(url_for("collaborator_time_clock"))
             now = utc_now()
+            local_now = local_datetime(now)
             if kind == "INICIO_ALMOCO" and policy.lunch_mode == "fixed":
                 try:
                     scheduled = datetime.strptime(policy.fixed_lunch_start, "%H:%M").time()
-                    if now.time() < scheduled:
+                    if local_now.time() < scheduled:
                         flash("Seu almoço está configurado para começar às {}.".format(policy.fixed_lunch_start), "warning")
                         return redirect(url_for("collaborator_time_clock"))
                 except ValueError:
@@ -171,7 +182,7 @@ def register_team_operations(
                 if policy.lunch_mode == "fixed" and policy.fixed_lunch_end:
                     try:
                         scheduled_end = datetime.strptime(policy.fixed_lunch_end, "%H:%M").time()
-                        if now.time() < scheduled_end:
+                        if local_now.time() < scheduled_end:
                             flash("Seu retorno está configurado para às {}.".format(policy.fixed_lunch_end), "warning")
                             return redirect(url_for("collaborator_time_clock"))
                     except ValueError:
@@ -185,7 +196,7 @@ def register_team_operations(
             flash("Ponto registrado às {}.".format(now.strftime("%H:%M")), "success")
             return redirect(url_for("collaborator_time_clock"))
         labels = {"ENTRADA":"Entrada", "INICIO_ALMOCO":"Início do almoço", "RETORNO_ALMOCO":"Retorno do almoço", "SAIDA":"Saída"}
-        rows = "".join("<tr><td>{}</td><td>{}</td></tr>".format(labels.get(p.punch_type,p.punch_type),p.punched_at.strftime("%d/%m/%Y %H:%M:%S")) for p in punches)
+        rows = "".join("<tr><td>{}</td><td>{}</td></tr>".format(labels.get(p.punch_type,p.punch_type),local_datetime(p.punched_at).strftime("%d/%m/%Y %H:%M:%S")) for p in punches)
         sequence = [p.punch_type for p in punches]
         next_kind = next((k for k in ("ENTRADA","INICIO_ALMOCO","RETORNO_ALMOCO","SAIDA") if k not in sequence), None)
         button = ""
@@ -275,7 +286,7 @@ def register_team_operations(
         punch_rows = "".join("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
             __import__("html").escape(users[p.user_id].name if p.user_id in users else "Usuário"),
             __import__("html").escape(users[p.user_id].email if p.user_id in users else ""),
-            p.punch_type, p.punched_at.strftime("%H:%M:%S")
+            p.punch_type, local_datetime(p.punched_at).strftime("%H:%M:%S")
         ) for p in punches)
         return page("Controle de ponto da equipe", company_blocks + """
           <div class="panel"><h3>Registros de hoje</h3><div class="table-wrap"><table>
@@ -325,7 +336,7 @@ def register_team_operations(
             data.append({
                 "id": item.id, "name": item.name, "email": item.email,
                 "online": online,
-                "last_seen": seen.strftime("%d/%m/%Y %H:%M:%S") if seen else None
+                "last_seen": local_datetime(seen).strftime("%d/%m/%Y %H:%M:%S") if seen else None
             })
         return jsonify({"team": data})
 
@@ -575,7 +586,7 @@ def register_team_operations(
             rows = "".join("<tr><td>{}</td><td>{}</td><td>{}</td></tr>".format(
                 __import__("html").escape(u.name),
                 ("<span style='color:#138a52;font-weight:700'>Online</span>" if u.last_seen and (now-u.last_seen).total_seconds()<=180 else "Offline"),
-                u.last_seen.strftime("%d/%m/%Y %H:%M") if u.last_seen else "Nunca acessou"
+                local_datetime(u.last_seen).strftime("%d/%m/%Y %H:%M") if u.last_seen else "Nunca acessou"
             ) for u in staff)
             stages = ("Novo", "Em contato", "Qualificado", "Proposta", "Convertido", "Perdido")
             funnel = "".join(
