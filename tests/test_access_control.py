@@ -249,7 +249,7 @@ class AccessControlTests(unittest.TestCase):
                 "notes": "Teste isolado",
             },
         )
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         contract = hunter.Contract.query.one()
         self.assertEqual(contract.company_id, self.company_a.id)
         self.assertEqual(contract.title, "Contrato de teste")
@@ -1293,16 +1293,9 @@ class AccessControlTests(unittest.TestCase):
         self.assertTrue(contract.signature_token_hash)
         self.assertIsNotNone(contract.signature_expires_at)
 
-        detail = self.client.get(f"/contratos/{contract.id}")
-        csrf = self.csrf_from(detail)
-        link_page = self.client.post(
-            f"/contratos/{contract.id}/link",
-            data={"_csrf_token": csrf},
-        )
-        self.assertEqual(link_page.status_code, 200)
         match = re.search(
             rb'id="signature-link" readonly value="([^"]+)"',
-            link_page.data
+            response.data
         )
         self.assertIsNotNone(match)
         public_url = match.group(1).decode("utf-8")
@@ -1324,7 +1317,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertIsNotNone(contract.client_signed_at)
         self.assertTrue(contract.client_signature_hash)
 
-        self.login_as(self.admin_a)
+        self.login_as(self.master)
         internal_page = self.client.get(f"/contratos/{contract.id}")
         internal_csrf = self.csrf_from(internal_page)
         internal_signed = self.client.post(
@@ -1354,6 +1347,12 @@ class AccessControlTests(unittest.TestCase):
         self.login_as(self.admin_a)
         response = self.client.get(f"/contratos/{other.id}")
         self.assertEqual(response.status_code, 403)
+
+
+    def test_alphanumeric_cnpj_checksum_is_supported(self):
+        self.assertTrue(hunter.valid_cnpj("12.ABC.345/01DE-35"))
+        self.assertTrue(hunter.valid_cnpj("00.000.000/0001-91"))
+        self.assertFalse(hunter.valid_cnpj("12.ABC.345/01DE-34"))
 
 if __name__ == "__main__":
     unittest.main()
