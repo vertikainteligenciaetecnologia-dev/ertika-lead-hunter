@@ -20,7 +20,7 @@ from flask import request, abort, jsonify, render_template_string, redirect, url
 def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
                            normalize_phone, normalize_email, utc_now, audit,
                            current_user, roles_required, ROLE_MASTER, page,
-                           csrf_field):
+                           csrf_field, distribute_one_lead):
     def read_profile(campaign):
         try:
             value = json.loads(campaign.target_profile or "{}")
@@ -148,6 +148,8 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         )
         db.session.add(lead)
         db.session.flush()
+        if share_consent:
+            distribute_one_lead(lead, actor_id=None)
         campaign_profile["captured_count"] = int(campaign_profile.get("captured_count", 0)) + 1
         campaign.target_profile = json.dumps(campaign_profile, ensure_ascii=False)
         campaign.updated_at = utc_now()
