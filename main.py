@@ -528,6 +528,7 @@ class PricingPlan(db.Model):
     monthly_price = db.Column(db.Float, nullable=False, default=0)
     included_leads = db.Column(db.Integer, nullable=False, default=0)
     extra_lead_price = db.Column(db.Float, nullable=False, default=0)
+    lead_price_rules_json = db.Column(db.Text, default="{}")
     max_users = db.Column(db.Integer, nullable=False, default=1)
     max_campaigns = db.Column(db.Integer, nullable=False, default=1)
     features_json = db.Column(db.Text, default="[]")
@@ -6481,6 +6482,7 @@ DEFAULT_PRICING_PLANS = [
         "monthly_price": 197.00,
         "included_leads": 20,
         "extra_lead_price": 12.00,
+        "lead_price_rules": {"Contato captado com consentimento": 12.00, "Lead qualificado — serviços locais": 35.00, "Lead qualificado — financeiro/crédito": 45.00, "Lead qualificado — B2B/tecnologia": 60.00},
         "max_users": 2,
         "max_campaigns": 1,
         "sort_order": 1,
@@ -6501,6 +6503,7 @@ DEFAULT_PRICING_PLANS = [
         "monthly_price": 397.00,
         "included_leads": 60,
         "extra_lead_price": 9.00,
+        "lead_price_rules": {"Contato captado com consentimento": 10.00, "Lead qualificado — serviços locais": 32.00, "Lead qualificado — financeiro/crédito": 40.00, "Lead qualificado — B2B/tecnologia": 55.00},
         "max_users": 5,
         "max_campaigns": 3,
         "sort_order": 2,
@@ -6522,6 +6525,7 @@ DEFAULT_PRICING_PLANS = [
         "monthly_price": 797.00,
         "included_leads": 150,
         "extra_lead_price": 7.00,
+        "lead_price_rules": {"Contato captado com consentimento": 8.00, "Lead qualificado — serviços locais": 28.00, "Lead qualificado — financeiro/crédito": 35.00, "Lead qualificado — B2B/tecnologia": 50.00},
         "max_users": 15,
         "max_campaigns": 10,
         "sort_order": 3,
@@ -6550,6 +6554,7 @@ def ensure_default_pricing_plans():
                 monthly_price=item["monthly_price"],
                 included_leads=item["included_leads"],
                 extra_lead_price=item["extra_lead_price"],
+                lead_price_rules_json=json.dumps(item["lead_price_rules"], ensure_ascii=False),
                 max_users=item["max_users"],
                 max_campaigns=item["max_campaigns"],
                 features_json=json.dumps(item["features"], ensure_ascii=False),
@@ -6558,6 +6563,14 @@ def ensure_default_pricing_plans():
             )
             db.session.add(plan)
     db.session.commit()
+
+
+def plan_lead_prices(plan):
+    try:
+        values = json.loads(plan.lead_price_rules_json or "{}")
+        return values if isinstance(values, dict) else {}
+    except (ValueError, TypeError):
+        return {}
 
 
 def plan_features(plan):
@@ -6613,6 +6626,12 @@ def pricing_plans():
             "<li>" + html.escape(str(feature)) + "</li>"
             for feature in plan_features(plan)
         )
+        lead_prices = "".join(
+            "<tr><td>{}</td><td>{}</td></tr>".format(
+                html.escape(str(label)), format_money(value)
+            )
+            for label, value in plan_lead_prices(plan).items()
+        )
         is_current = bool(company and current_plan.lower() == plan.name.lower())
         button = (
             '<span class="badge">Plano atual</span>'
@@ -6629,8 +6648,10 @@ def pricing_plans():
         <div class="panel" style="min-width:240px;flex:1">
           <h2>{name}</h2><p>{description}</p>
           <div style="font-size:28px;font-weight:800">{price}<small>/mês</small></div>
-          <p>{included} leads incluídos · {extra} por lead adicional</p>
-          <ul>{features}</ul>{button}
+          <p>{included} leads gerenciados/mês · {extra} por lead adicional captado</p>
+          <ul>{features}</ul>
+          <details><summary>Preços de leads por categoria</summary><table>{lead_prices}</table></details>
+          {button}
         </div>
         """.format(
             name=html.escape(plan.name),
@@ -6639,6 +6660,7 @@ def pricing_plans():
             included=plan.included_leads,
             extra=format_money(plan.extra_lead_price),
             features=features,
+            lead_prices=lead_prices,
             button=button
         )
     current = ""
@@ -6707,6 +6729,15 @@ def manage_pricing_plans():
             for line in request.form.get("features", "").splitlines()
             if clean_text(line, 180)
         ][:20]
+        lead_prices = {}
+        for line in request.form.get("lead_prices", "").splitlines():
+            if "|" not in line:
+                continue
+            label, raw_price = line.split("|", 1)
+            label = clean_text(label, 120)
+            price_value = money_value(raw_price)
+            if label and price_value >= 0:
+                lead_prices[label] = price_value
         if not name or price <= 0 or included is None or included < 0 or extra < 0 or users is None or users < 1 or campaigns is None or campaigns < 1:
             flash("Revise nome, preço e limites do plano.", "warning")
             return redirect(url_for("manage_pricing_plans"))
@@ -6715,6 +6746,7 @@ def manage_pricing_plans():
         plan.monthly_price = price
         plan.included_leads = included
         plan.extra_lead_price = extra
+        plan.lead_price_rules_json = json.dumps(lead_prices, ensure_ascii=False)
         plan.max_users = users
         plan.max_campaigns = campaigns
         plan.features_json = json.dumps(features, ensure_ascii=False)
@@ -6739,6 +6771,7 @@ def manage_pricing_plans():
             <label>Máximo de usuários</label><input type="number" min="1" name="max_users" value="{users}">
             <label>Máximo de campanhas</label><input type="number" min="1" name="max_campaigns" value="{campaigns}">
             <label>Recursos (um por linha)</label><textarea name="features" rows="6">{features}</textarea>
+            <label>Preços de leads por categoria (uma linha por item: categoria | valor)</label><textarea name="lead_prices" rows="5">{lead_prices}</textarea>
             <label>Status</label><select name="active"><option value="yes" {yes}>Publicado</option><option value="no" {no}>Oculto</option></select>
             <button class="btn btn-primary" type="submit">Salvar alterações</button>
           </form>
@@ -6751,6 +6784,10 @@ def manage_pricing_plans():
             extra=str(plan.extra_lead_price).replace(".", ","),
             users=plan.max_users, campaigns=plan.max_campaigns,
             features=html.escape("\n".join(plan_features(plan))),
+            lead_prices=html.escape("\n".join(
+                "{} | {}".format(label, str(value).replace(".", ","))
+                for label, value in plan_lead_prices(plan).items()
+            )),
             yes="selected" if plan.active else "",
             no="selected" if not plan.active else "",
             csrf=csrf_field()
@@ -6805,7 +6842,10 @@ def start_plan_checkout(plan_id):
             "cpfCnpj": company.document,
             "phone": normalize_phone(company.phone) or None
         },
-        "subscription": {"cycle": "MONTHLY"}
+        "subscription": {
+            "cycle": "MONTHLY",
+            "nextDueDate": (utc_now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        }
     }
     payload["customerData"] = {
         key: value for key, value in payload["customerData"].items()
