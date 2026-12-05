@@ -5967,12 +5967,16 @@ def create_contract_v2():
             abort(400, description="A empresa da conta precisa estar ativa.")
 
         title = clean_text(request.form.get("title"), 180)
-        template_type = clean_text(request.form.get("template_type"), 60)
+        template_type = clean_text(request.form.get("template_type"), 60) or "technology_services"
+        requested_status = clean_text(request.form.get("status"), 50)
+        if requested_status and requested_status not in ("Pendente", "Ativo", "Encerrado", "Cancelado"):
+            flash("Selecione um status válido para o contrato.", "warning")
+            return redirect(url_for("create_contract"))
         if template_type not in CONTRACT_TEMPLATES or not title:
             flash("Selecione um modelo válido e informe o título.", "warning")
             return redirect(url_for("create_contract"))
 
-        client_name = clean_text(request.form.get("client_name"), 180)
+        client_name = clean_text(request.form.get("client_name"), 180) or tenant.name
         client_document = cnpj_digits(request.form.get("client_document")) or clean_text(request.form.get("client_document"), 30)
         client_email = normalize_email(request.form.get("client_email")) or None
         provider_name = clean_text(request.form.get("provider_name"), 180) or "Vértika Inteligência & Tecnologia"
