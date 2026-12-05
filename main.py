@@ -416,7 +416,9 @@ class Campaign(db.Model):
     segment = db.Column(db.String(120), nullable=False)
     offer = db.Column(db.String(180), nullable=False)
     description = db.Column(db.Text)
-    target_profile = db.Column(db.String(500))
+    # Campo guarda metadados JSON de campanhas; precisa aceitar buscas e
+    # critérios maiores que 500 caracteres sem truncar nem falhar no PostgreSQL.
+    target_profile = db.Column(db.Text)
     region = db.Column(db.String(180))
     status = db.Column(db.String(30), default="Rascunho", nullable=False)
     qualification_questions = db.Column(db.Text)
