@@ -5868,6 +5868,18 @@ def contract_detail_content(contract, public_url=None):
     share_message = "Olá! Segue o contrato para conferência e assinatura eletrônica: " + (public_url or "")
     whatsapp_url = "https://wa.me/?text=" + quote(share_message)
     email_ready = bool(contract.client_email)
+    share_actions = ""
+    if public_url:
+        share_actions = (
+            '<a class="btn btn-light" href="' + html.escape(whatsapp_url, quote=True)
+            + '" target="_blank" rel="noopener">Compartilhar pelo WhatsApp</a>'
+        )
+        if email_ready:
+            share_actions += (
+                '<a class="btn btn-light" href="mailto:' + html.escape(contract.client_email, quote=True)
+                + '?subject=' + quote("Contrato para assinatura — " + contract.title)
+                + '&body=' + quote(share_message) + '">Preparar e-mail</a>'
+            )
     signature_rows = (
         "<tr><td>Empresa cliente</td><td>{}</td><td>{}</td></tr>".format(
             html.escape(contract.client_signer_name or "Pendente"),
@@ -5915,8 +5927,7 @@ def contract_detail_content(contract, public_url=None):
       <p><b>Prazo:</b> {start} até {end}</p>
       <a class="btn btn-light" href="{print_url}" target="_blank">Visualizar / imprimir documento</a>
       {client_sign_url}
-      <a class="btn btn-light" href="{whatsapp}" target="_blank" rel="noopener">Compartilhar pelo WhatsApp</a>
-      {email_button}
+      {share_actions}
     </div>
     <div class="panel">
       <h3>Assinaturas e evidências</h3>
@@ -5939,12 +5950,8 @@ def contract_detail_content(contract, public_url=None):
         print_url=url_for("print_contract", contract_id=contract.id),
         client_sign_url=client_sign_url,
         whatsapp=html.escape(whatsapp_url, quote=True),
-        email_button=(
-            '<a class="btn btn-light" href="mailto:' + html.escape(contract.client_email, quote=True)
-            + '?subject=' + quote("Contrato para assinatura — " + contract.title)
-            + '&body=' + quote(share_message) + '">Preparar e-mail</a>'
-            if email_ready else ""
-        ),
+        share_actions=share_actions,
+        email_button="",
         signature_rows=signature_rows,
         provider_action=provider_action,
         client_internal_action=client_internal_action,
