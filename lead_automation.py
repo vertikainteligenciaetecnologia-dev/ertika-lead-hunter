@@ -110,7 +110,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                     "source": "Formulário público com consentimento" if is_consumer_finance else "Google Places API",
                 }, ensure_ascii=False),
                 region=region,
-                status="Aguardando captação autorizada" if is_consumer_finance else "Em andamento",
+                status="Ativa" if is_consumer_finance else "Em andamento",
                 qualification_questions=json.dumps({
                     "kind": "VH_AUTO_CAPTURE",
                     "next_page_token": None,
