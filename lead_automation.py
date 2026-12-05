@@ -174,11 +174,12 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                 )
             else:
                 action_html = """
+                <p><a class="btn btn-light" href="/campanha/{campaign_id}/interesse">Abrir formulário público multissetorial</a></p>
                 <form method="post" action="{run_url}" style="margin-top:12px">
                   {csrf}
                   <button class="btn btn-primary" type="submit" {disabled}>{button}</button>
                 </form>
-                """.format(
+                """.format(campaign_id=selected.id,
                     run_url=url_for("run_master_lead_automation", campaign_id=selected.id),
                     csrf=__import__("main").csrf_field(),
                     disabled="" if can_run else "disabled",
