@@ -42,6 +42,13 @@ BEGIN
 END
 $migration$;
 
+CREATE INDEX IF NOT EXISTS ix_campaigns_company_id
+    ON public.campaigns(company_id);
+CREATE INDEX IF NOT EXISTS ix_campaigns_created_by
+    ON public.campaigns(created_by);
+CREATE INDEX IF NOT EXISTS ix_lead_sources_campaign_id
+    ON public.lead_sources(campaign_id);
+
 ALTER TABLE public.leads
     VALIDATE CONSTRAINT fk_leads_campaign_id_campaigns;
 ALTER TABLE public.leads
