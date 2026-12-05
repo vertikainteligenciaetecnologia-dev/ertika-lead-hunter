@@ -1752,6 +1752,13 @@ class AccessControlTests(unittest.TestCase):
             b"meta-test-secret", raw, hashlib.sha256
         ).hexdigest()
         try:
+            rejected = self.client.post(
+                "/webhooks/meta/leadgen",
+                data=raw,
+                content_type="application/json",
+                headers={"X-Hub-Signature-256": "sha256=invalid"},
+            )
+            self.assertEqual(rejected.status_code, 401)
             with patch("meta_lead_ads.urllib.request.urlopen", return_value=FakeResponse()):
                 response = self.client.post(
                     "/webhooks/meta/leadgen",
