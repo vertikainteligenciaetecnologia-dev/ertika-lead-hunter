@@ -1166,6 +1166,7 @@ def navigation_items(user):
             ("Financeiro", "finance"),
             ("Distribuição", "routing"),
             ("Campanhas", "campaigns"),
+            ("Captação automática", "master_lead_automation"),
             ("Integrações", "integrations"),
             ("Auditoria", "audit_page"),
             ("Editar planos", "manage_pricing_plans")
@@ -7004,6 +7005,14 @@ def asaas_billing_webhook():
 # somente a implementação das duas telas antigas de contratos.
 app.view_functions["contracts"] = roles_required(ROLE_MASTER, ROLE_ADMIN)(contracts_v2)
 app.view_functions["create_contract"] = roles_required(ROLE_MASTER, ROLE_ADMIN)(create_contract_v2)
+
+
+# Captação automática segmentada por nicho (somente Master).
+from lead_automation import register_lead_automation
+register_lead_automation(
+    app, db, Campaign, Lead, current_user, page, roles_required,
+    ROLE_MASTER, clean_text, normalize_phone, utc_now, audit
+)
 
 
 def initialize_database():
