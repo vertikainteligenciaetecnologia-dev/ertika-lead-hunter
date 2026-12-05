@@ -666,7 +666,10 @@ def register_team_operations(
     # Acrescenta ações seguras de edição e redefinição de senha na tela de equipe.
     original_users = app.view_functions["users"]
     def users_with_actions(*args, **kwargs):
-        result = str(original_users(*args, **kwargs))
+        original_result = original_users(*args, **kwargs)
+        if request.method != "GET":
+            return original_result
+        result = str(original_result)
         actor = current_user()
         q = User.query
         if actor.role != ROLE_MASTER:
