@@ -5115,7 +5115,7 @@ def help_center():
     </div>
     """.format(
         phone=html.escape(profile.get("phone", "")),
-        email=html.escape(profile.get("email", "")),
+        email=html.escape(profile.get("email", ""), quote=True),
         whatsapp=html.escape(support_link, quote=True)
     )
     content += support_panel
