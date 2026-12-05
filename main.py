@@ -1475,6 +1475,10 @@ def api_capture_lead():
     modality = clean_text(payload.get("modality") or payload.get("category"), 100)
     vertical = clean_text(payload.get("vertical") or payload.get("segment"), 120)
     campaign_id = safe_int(payload.get("campaign_id")) or source.campaign_id
+    # Uma fonte vinculada a uma campanha não pode ser redirecionada
+    # pelo payload para outra campanha, mesmo que o token seja válido.
+    if source.campaign_id and campaign_id != source.campaign_id:
+        return jsonify({"error": "Esta integração está vinculada a outra campanha."}), 409
     campaign = db.session.get(Campaign, campaign_id) if campaign_id else None
     modality = modality or (campaign.offer if campaign else vertical)
     external_lead_id = clean_text(payload.get("external_lead_id") or payload.get("lead_id"), 180)
