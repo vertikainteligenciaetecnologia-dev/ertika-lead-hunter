@@ -5102,7 +5102,7 @@ def help_center():
     """.format(url=url_for("help_center"), calculator_url=url_for("interest_calculator"),
                q=html.escape(term), options=options, count=len(items), cards=cards)
     profile = get_master_vertika_profile()
-    phone_digits = re.sub(r"\\D", "", profile.get("phone", ""))
+    phone_digits = re.sub(r"\D", "", profile.get("phone", ""))
     support_link = "https://wa.me/" + phone_digits if phone_digits else "#"
     support_panel = """
     <div class="panel" id="central-support">
