@@ -2178,6 +2178,21 @@ def dashboard():
         Lead.query.filter_by(status="Perdido")
     ).count()
 
+    conversion_rate = round((convertidos / total) * 100, 1) if total else 0
+    qualification_rate = round(
+        ((qualificados + propostas + convertidos) / total) * 100, 1
+    ) if total else 0
+
+    quick_actions = (
+        '<a class="btn btn-primary" href="' + url_for("leads") + '">Gerenciar oportunidades</a> '
+        '<a class="btn btn-light" href="' + url_for("interest_calculator") + '">Calculadora</a> '
+        '<a class="btn btn-light" href="' + url_for("help_center") + '">Central de Ajuda</a>'
+    )
+    if user.role in (ROLE_MASTER, ROLE_ADMIN):
+        quick_actions += (
+            ' <a class="btn btn-light" href="' + url_for("campaigns") + '">Gerenciar campanhas</a>'
+        )
+
     recent_query = lead_scope(
         Lead.query.order_by(Lead.created_at.desc())
     )
@@ -2240,6 +2255,25 @@ def dashboard():
     </div>
 
     <div class="panel">
+      <h3>Acesso rápido</h3>
+      <p class="muted">Atalhos para as tarefas mais usadas no seu perfil.</p>
+      {quick_actions}
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <div class="muted">Taxa de conversão</div>
+        <div style="font-size:28px;font-weight:900">{conversion_rate}%</div>
+        <small class="muted">Convertidos sobre o total visível</small>
+      </div>
+      <div class="panel">
+        <div class="muted">Oportunidades qualificadas</div>
+        <div style="font-size:28px;font-weight:900">{qualification_rate}%</div>
+        <small class="muted">Qualificados, propostas e convertidos</small>
+      </div>
+    </div>
+
+    <div class="panel">
       <h3>Funil comercial</h3>
       <div style="display:grid;gap:9px">
         {bars}
@@ -2271,6 +2305,9 @@ def dashboard():
         empresas=empresas,
         usuarios=usuarios,
         rows=rows,
+        quick_actions=quick_actions,
+        conversion_rate=conversion_rate,
+        qualification_rate=qualification_rate,
         bars="".join([
             '<div><b>{}</b><div style="background:#e7edf4;'
             'height:13px;border-radius:20px;overflow:hidden">'
