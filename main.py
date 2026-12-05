@@ -2187,8 +2187,12 @@ def reset_password(token):
               </div>
 
               <label>Confirme a nova senha</label>
-              <input type="password" name="confirmation"
-                     minlength="10" required>
+              <div class="password-wrap">
+                <input id="confirm-new-password" type="password" name="confirmation"
+                       minlength="10" required>
+                <button class="password-toggle" type="button"
+                        onclick="togglePassword('confirm-new-password',this)">Mostrar</button>
+              </div>
 
               <button class="btn btn-primary"
                       style="width:100%;margin-top:20px" type="submit">
@@ -3938,7 +3942,10 @@ def create_user():
         <input type="email" name="email" required>
 
         <label>Senha inicial</label>
-        <input type="password" name="password" minlength="10" required>
+        <div class="password-wrap">
+          <input id="initial-password" type="password" name="password" minlength="10" required>
+          <button class="password-toggle" type="button" onclick="togglePassword('initial-password',this)">Mostrar</button>
+        </div>
 
         {role_field}
 
