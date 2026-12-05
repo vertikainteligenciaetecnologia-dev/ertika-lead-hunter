@@ -283,6 +283,32 @@ def register_team_operations(
           <tbody>{}</tbody></table></div></div>
         """.format(punch_rows or "<tr><td colspan='4'>Nenhum ponto registrado hoje.</td></tr>"), actor)
 
+    @app.route("/api/presence/ping")
+    @login_required
+    @roles_required(ROLE_COLLABORATOR)
+    def collaborator_presence_ping():
+        actor = current_user()
+        actor.last_seen = utc_now()
+        db.session.commit()
+        return jsonify({"ok": True})
+
+    # Heartbeat silencioso em todas as telas do colaborador para presença
+    # continuar atualizada mesmo quando ele permanece com a página aberta.
+    original_page_renderer = page
+    def page_with_presence_heartbeat(*args, **kwargs):
+        rendered = original_page_renderer(*args, **kwargs)
+        actor = current_user()
+        if actor and actor.role == ROLE_COLLABORATOR:
+            script = """<script>
+            (function(){const ping=()=>fetch('/api/presence/ping',{credentials:'same-origin',cache:'no-store'}).catch(()=>{});ping();setInterval(ping,30000);})();
+            </script>"""
+            if hasattr(rendered, "get_data"):
+                body = rendered.get_data(as_text=True)
+                return body.replace("</body>", script + "</body>", 1)
+            return str(rendered).replace("</body>", script + "</body>", 1)
+        return rendered
+    page.__globals__["page"] = page_with_presence_heartbeat
+
     @app.route("/api/equipe/presenca")
     @login_required
     @roles_required(ROLE_MASTER, ROLE_ADMIN)
