@@ -1447,8 +1447,11 @@ class AccessControlTests(unittest.TestCase):
     def test_master_can_edit_plan_price_and_limits(self):
         self.login_as(self.master)
         self.client.get("/planos")
+        page = self.client.get("/admin/planos")
+        token = self.csrf_from(page)
         plan = hunter.PricingPlan.query.filter_by(code="basico").one()
         response = self.client.post("/admin/planos", data={
+            "_csrf_token": token,
             "plan_id": str(plan.id),
             "name": "Básico",
             "description": "Plano editado",
@@ -1543,7 +1546,10 @@ class AccessControlTests(unittest.TestCase):
         hunter.db.session.commit()
         self.login_as(self.admin_a)
         self.client.get("/planos")
+        page = self.client.get("/usuarios/novo")
+        token = self.csrf_from(page)
         response = self.client.post("/usuarios/novo", data={
+            "_csrf_token": token,
             "name": "Pessoa extra",
             "email": "extra-a@test.local",
             "password": "test-password-123",
