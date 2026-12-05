@@ -662,6 +662,7 @@ class AccessControlTests(unittest.TestCase):
             "/financeiro/nova",
             data={
                 "_csrf_token": token,
+                "company_id": str(self.company_a.id),
                 "description": "Mensalidade de teste",
                 "amount": "199,90",
                 "due_date": "2026-12-20",
