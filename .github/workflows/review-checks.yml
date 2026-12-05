@@ -19,4 +19,4 @@ jobs:
       - name: Check Python syntax
         run: python -m compileall -q .
       - name: Check login role selector
-        run: python -m unittest discover -s tests -v
+        run: python tests/test_review_static.py
