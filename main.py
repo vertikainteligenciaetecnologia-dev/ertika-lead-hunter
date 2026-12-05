@@ -1276,6 +1276,14 @@ def page(title, content, user=None):
           {% endfor %}
         {% endwith %}
         {{ content|safe }}
+        <script>
+        function togglePassword(id, button) {
+          const field = document.getElementById(id);
+          if (!field) return;
+          field.type = field.type === "password" ? "text" : "password";
+          button.textContent = field.type === "password" ? "Mostrar" : "Ocultar";
+        }
+        </script>
       </main>
     </div>
     <a class="help-float" href="{{ url_for('help_center') }}">Precisa de ajuda?</a>
@@ -2750,6 +2758,10 @@ def lead_detail(lead_id):
     <div class="panel">
       <h3>{name}</h3>
       <p><b>Telefone:</b> {phone}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn btn-primary" href="tel:{phone_link}">Ligar para o lead</a>
+        <a class="btn btn-light" href="{whatsapp_link}" target="_blank" rel="noopener">Abrir WhatsApp</a>
+      </div>
       <p><b>E-mail:</b> {email}</p>
       <p><b>Modalidade:</b> {modality}</p>
       <p><b>Localização:</b> {city} / {state}</p>
@@ -2812,6 +2824,11 @@ def lead_detail(lead_id):
     """.format(
         name=html.escape(lead.name),
         phone=html.escape(lead.phone or "-"),
+        phone_link=html.escape(normalize_phone(lead.phone or ""), quote=True),
+        whatsapp_link=html.escape(
+            "https://wa.me/" + normalize_phone(lead.phone or ""),
+            quote=True
+        ),
         email=html.escape(lead.email or "-"),
         modality=html.escape(lead.modality or "-"),
         city=html.escape(lead.city or "-"),
@@ -6492,7 +6509,7 @@ def contract_detail(contract_id):
         # O token puro não é armazenado; para compartilhar novamente, gere outro token.
         public_url = None
     content = contract_detail_content(contract, public_url)
-    if not contract.client_signed_at:
+    if current_user().role == ROLE_MASTER and not contract.client_signed_at:
         content += """
         <div class="panel">
           <h3>Gerar novo link de assinatura</h3>
