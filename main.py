@@ -2325,6 +2325,33 @@ def lead_status_badge(status):
 
 
 # ------------------------------------------------------------
+# META COMERCIAL INDIVIDUAL
+# ------------------------------------------------------------
+
+@app.route("/minha-meta", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
+def set_sales_goal():
+    actor = current_user()
+    target = safe_int(request.form.get("monthly_goal"))
+    if target is None or target < 1 or target > 10000:
+        flash("Defina uma meta mensal entre 1 e 10.000 conversões.", "warning")
+        return redirect(url_for("dashboard"))
+    month = utc_now().strftime("%Y-%m")
+    entry = AuditLog(
+        company_id=actor.company_id,
+        user_id=actor.id,
+        action="META_COMERCIAL",
+        details=json.dumps({"month": month, "target": target}),
+        created_at=utc_now()
+    )
+    db.session.add(entry)
+    db.session.commit()
+    flash("Sua meta mensal foi atualizada.", "success")
+    return redirect(url_for("dashboard"))
+
+
+# ------------------------------------------------------------
 # PAINEL PRINCIPAL
 # ------------------------------------------------------------
 
@@ -2381,6 +2408,58 @@ def dashboard():
     qualification_rate = round(
         ((qualificados + propostas + convertidos) / total) * 100, 1
     ) if total else 0
+
+    goal_panel = ""
+    if user.role == ROLE_COLLABORATOR:
+        current_month = utc_now().strftime("%Y-%m")
+        goal_target = 0
+        goal_record = AuditLog.query.filter_by(
+            user_id=user.id, action="META_COMERCIAL"
+        ).order_by(AuditLog.created_at.desc()).first()
+        if goal_record:
+            try:
+                saved_goal = json.loads(goal_record.details or "{}")
+                if saved_goal.get("month") == current_month:
+                    goal_target = safe_int(saved_goal.get("target"), 0) or 0
+            except (TypeError, ValueError):
+                goal_target = 0
+        month_start = datetime.strptime(current_month + "-01", "%Y-%m-%d")
+        month_converted = lead_scope(
+            Lead.query.filter(
+                Lead.status == "Convertido",
+                Lead.updated_at >= month_start
+            )
+        ).count()
+        progress = min(100, round(month_converted / goal_target * 100)) if goal_target else 0
+        goal_panel = """
+        <div class="panel">
+          <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap">
+            <div><h3>Minha meta do mês</h3>
+              <p class="muted">Acompanhe suas conversões realizadas neste mês.</p>
+            </div>
+            <strong style="font-size:24px">{done} / {target}</strong>
+          </div>
+          <div style="height:12px;background:#e8edf4;border-radius:20px;overflow:hidden;margin:12px 0">
+            <div style="height:12px;width:{progress}%;background:linear-gradient(90deg,#1677d2,#20a1ed);border-radius:20px"></div>
+          </div>
+          <p class="muted">{progress}% da meta mensal alcançada</p>
+          <form method="post" action="{url}" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap">
+            {csrf}
+            <div style="min-width:150px;flex:1">
+              <label for="monthly-goal">Definir meta de conversões</label>
+              <input id="monthly-goal" name="monthly_goal" type="number" min="1" max="10000" value="{target_value}" required>
+            </div>
+            <button class="btn btn-primary" type="submit">Salvar meta</button>
+          </form>
+        </div>
+        """.format(
+            done=month_converted,
+            target=goal_target or "—",
+            target_value=goal_target or 10,
+            progress=progress,
+            url=url_for("set_sales_goal"),
+            csrf=csrf_field()
+        )
 
     quick_actions = (
         '<a class="btn btn-primary" href="' + url_for("leads") + '">Gerenciar oportunidades</a> '
@@ -2459,6 +2538,8 @@ def dashboard():
       {quick_actions}
     </div>
 
+    {goal_panel}
+
     <div class="grid">
       <div class="panel">
         <div class="muted">Taxa de conversão</div>
@@ -2505,6 +2586,7 @@ def dashboard():
         usuarios=usuarios,
         rows=rows,
         quick_actions=quick_actions,
+        goal_panel=goal_panel,
         conversion_rate=conversion_rate,
         qualification_rate=qualification_rate,
         bars="".join([
