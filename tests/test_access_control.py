@@ -344,6 +344,40 @@ class AccessControlTests(unittest.TestCase):
         response = self.client.get("/financeiro/nova")
         self.assertEqual(response.status_code, 403)
 
+
+    def test_master_can_change_user_role_and_company_assignment(self):
+        self.login_as(self.master)
+        token = self.set_csrf()
+        response = self.client.post(
+            f"/usuarios/{self.collab_a.id}/editar",
+            data={
+                "_csrf_token": token,
+                "name": "Colaborador transferido",
+                "email": "collab-transfer@test.local",
+                "role": hunter.ROLE_ADMIN,
+                "company_id": str(self.company_b.id),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(self.collab_a)
+        self.assertEqual(self.collab_a.role, hunter.ROLE_ADMIN)
+        self.assertEqual(self.collab_a.company_id, self.company_b.id)
+
+    def test_admin_can_reset_only_own_collaborator_password(self):
+        self.login_as(self.admin_a)
+        token = self.set_csrf()
+        response = self.client.post(
+            f"/usuarios/{self.collab_a.id}/senha",
+            data={"_csrf_token": token, "password": "temporary-pass-456"},
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(self.collab_a)
+        self.assertTrue(self.collab_a.must_change_password)
+        self.assertTrue(self.collab_a.verify_password("temporary-pass-456"))
+
+        response = self.client.get(f"/usuarios/{self.admin_b.id}/editar")
+        self.assertEqual(response.status_code, 403)
+
     def test_collaborator_time_clock_enforces_entry_before_lunch(self):
         self.login_as(self.collab_a)
         token = self.set_csrf()
