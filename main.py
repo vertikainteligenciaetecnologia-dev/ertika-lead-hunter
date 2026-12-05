@@ -1269,6 +1269,7 @@ th {
     .global-search-field { min-height: 42px; }
     .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .side-link { min-height: 50px; padding: 9px 10px; font-size: 12px; }
+    .sidebar .side-link:last-child { grid-column: 1 / -1; }
     .auth-card { padding: 22px; }
     .hero { padding: 55px 18px; }
 }
