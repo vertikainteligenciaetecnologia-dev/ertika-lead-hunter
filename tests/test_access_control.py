@@ -1288,7 +1288,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         contract = hunter.Contract.query.one()
         self.assertEqual(contract.company_id, self.company_a.id)
-        self.assertEqual(contract.status, "Enviado")
+        self.assertEqual(contract.status, "Link gerado")
         self.assertEqual(contract.client_name, "Cliente Exemplo Ltda.")
         self.assertTrue(contract.signature_token_hash)
         self.assertIsNotNone(contract.signature_expires_at)
@@ -1353,6 +1353,28 @@ class AccessControlTests(unittest.TestCase):
         self.assertTrue(hunter.valid_cnpj("12.ABC.345/01DE-35"))
         self.assertTrue(hunter.valid_cnpj("00.000.000/0001-91"))
         self.assertFalse(hunter.valid_cnpj("12.ABC.345/01DE-34"))
+
+
+    def test_alphanumeric_cnpj_lookup_uses_authorized_public_source(self):
+        self.login_as(self.admin_a)
+        payload = {
+            "razao_social": "Empresa Alfanumérica Ltda.",
+            "nome_fantasia": "Empresa Alfa",
+            "descricao_situacao_cadastral": "ATIVA",
+            "logradouro": "Rua Teste",
+            "numero": "100",
+            "municipio": "São Paulo",
+            "uf": "SP",
+            "cnae_fiscal_descricao": "Serviços de tecnologia",
+        }
+        with patch(
+            "hunter.urllib.request.urlopen",
+            return_value=io.BytesIO(__import__("json").dumps(payload).encode("utf-8")),
+        ):
+            response = self.client.get("/api/cnpj/12ABC34501DE35")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["name"], "Empresa Alfanumérica Ltda.")
+        self.assertEqual(response.get_json()["cnpj"], "12ABC34501DE35")
 
 if __name__ == "__main__":
     unittest.main()
