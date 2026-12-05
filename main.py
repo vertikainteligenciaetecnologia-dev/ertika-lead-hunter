@@ -7349,13 +7349,14 @@ def start_plan_checkout(plan_id):
         "subscriptionCycle": "MONTHLY",
         "notificationEnabled": True,
         "externalReference": external_reference,
-        "limit": 1,
-        "callback": {
-            "successUrl": url_for("pricing_plans", _external=True),
-            "cancelUrl": url_for("pricing_plans", _external=True),
-            "expiredUrl": url_for("pricing_plans", _external=True)
-        }
+        "limit": 1
     }
+    success_url = clean_text(os.getenv("ASAAS_SUCCESS_URL"), 500)
+    if success_url:
+        payload["callback"] = {
+            "successUrl": success_url,
+            "autoRedirect": False
+        }
     if billing_type == "BOLETO":
         payload["dueDateLimitDays"] = 10
     try:
