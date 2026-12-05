@@ -1774,6 +1774,7 @@ class AccessControlTests(unittest.TestCase):
                 "consent_field": "allow_contact",
                 "consent_text": "Autorizo contato da empresa sobre minha solicitação.",
                 "share_field": "allow_share",
+                "share_consent_text": "Autorizo separadamente o compartilhamento dos meus dados com a empresa parceira para esta solicitação.",
             },
         )
         self.assertEqual(saved.status_code, 302)
