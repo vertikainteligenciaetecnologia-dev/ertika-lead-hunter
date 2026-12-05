@@ -1121,6 +1121,16 @@ class AccessControlTests(unittest.TestCase):
         self.assertIn("Como funciona uma campanha".encode("utf-8"), response.data)
         self.assertIn("Integrações".encode("utf-8"), response.data)
 
+    def test_help_center_has_central_support_and_local_assistant(self):
+        self.login_as(self.master)
+        response = self.client.get("/ajuda")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"vertikainteligenciaetecnologia@gmail.com", response.data)
+        self.assertIn(b"(11) 94894-4355", response.data)
+        self.assertIn(b"Assistente da Central de Ajuda", response.data)
+        self.assertIn(b"hunterAssistantForm", response.data)
+        self.assertIn(b"calculadora de redu", response.data.lower())
+
     def test_company_user_does_not_see_master_help_articles(self):
         self.login_as(self.admin_a)
         response = self.client.get("/ajuda")
