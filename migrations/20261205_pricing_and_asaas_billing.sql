@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS pricing_plans (
     monthly_price DOUBLE PRECISION NOT NULL DEFAULT 0,
     included_leads INTEGER NOT NULL DEFAULT 0,
     extra_lead_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+    lead_price_rules_json TEXT DEFAULT '{}',
     max_users INTEGER NOT NULL DEFAULT 1,
     max_campaigns INTEGER NOT NULL DEFAULT 1,
     features_json TEXT DEFAULT '[]',
