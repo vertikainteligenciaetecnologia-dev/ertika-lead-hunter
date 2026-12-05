@@ -193,7 +193,7 @@ def register_team_operations(
             ))
             audit("PONTO_{}".format(kind), "Registro de ponto do colaborador", company_id=actor.company_id, user_id=actor.id)
             db.session.commit()
-            flash("Ponto registrado às {}.".format(now.strftime("%H:%M")), "success")
+            flash("Ponto registrado às {}.".format(local_now.strftime("%H:%M")), "success")
             return redirect(url_for("collaborator_time_clock"))
         labels = {"ENTRADA":"Entrada", "INICIO_ALMOCO":"Início do almoço", "RETORNO_ALMOCO":"Retorno do almoço", "SAIDA":"Saída"}
         rows = "".join("<tr><td>{}</td><td>{}</td></tr>".format(labels.get(p.punch_type,p.punch_type),local_datetime(p.punched_at).strftime("%d/%m/%Y %H:%M:%S")) for p in punches)
@@ -279,7 +279,9 @@ def register_team_operations(
             q = q.filter_by(company_id=company_id)
         else:
             q = q.filter(AttendancePunch.company_id.in_([c.id for c in companies if c]))
-        today_start = datetime.combine(utc_now().date(), datetime.min.time())
+        local_today = local_datetime(utc_now()).date()
+        local_start = datetime.combine(local_today, datetime.min.time()).replace(tzinfo=SAO_PAULO)
+        today_start = local_start.astimezone(timezone.utc).replace(tzinfo=None)
         punches = q.filter(AttendancePunch.punched_at >= today_start).order_by(AttendancePunch.punched_at.desc()).limit(500).all()
         user_ids = list({p.user_id for p in punches})
         users = {u.id:u for u in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
