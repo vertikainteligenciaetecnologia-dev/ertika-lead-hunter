@@ -6037,6 +6037,7 @@ def create_contract_v2():
         audit("CONTRATO_CRIADO_E_LINK_GERADO", title, company_id=tenant_id, user_id=actor.id)
         db.session.commit()
         public_url = url_for("public_sign_contract", token=raw_token, _external=True)
+        email_sent = False
         if client_email:
             email_sent = send_email(
                 client_email,
@@ -6045,13 +6046,30 @@ def create_contract_v2():
                 + public_url
                 + "\\n\\nSe tiver dúvidas sobre o documento, entre em contato com a empresa remetente."
             )
-            if email_sent:
-                flash("Contrato criado e link enviado por e-mail.", "success")
-            else:
-                flash("Contrato criado. SMTP não está configurado; use o link no WhatsApp ou e-mail.", "warning")
-        else:
-            flash("Contrato criado. O link de assinatura está disponível para compartilhar.", "success")
-        return redirect(url_for("contract_detail", contract_id=contract.id))
+        share_text = "Olá! Segue o contrato para conferência e assinatura eletrônica: " + public_url
+        whatsapp_url = "https://wa.me/?text=" + quote(share_text)
+        share_content = """
+        <div class="panel">
+          <h3>Contrato criado — link de assinatura</h3>
+          <p>O link abaixo é individual, válido por 14 dias e pode ser encaminhado ao signatário pelo WhatsApp, e-mail ou outro canal.</p>
+          <input id="signature-link" readonly value="{link}">
+          <button class="btn btn-primary" type="button" onclick="navigator.clipboard.writeText(document.getElementById('signature-link').value)">Copiar link</button>
+          <a class="btn btn-light" href="{whatsapp}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a>
+          {email_status}
+          <p class="muted">O link só é exibido nesta tela por segurança. Se precisar compartilhar novamente, gere outro na página do contrato; o link anterior será invalidado.</p>
+          <a class="btn btn-light" href="{detail}">Abrir contrato e acompanhar assinaturas</a>
+        </div>
+        """.format(
+            link=html.escape(public_url, quote=True),
+            whatsapp=html.escape(whatsapp_url, quote=True),
+            email_status=(
+                '<p class="flash success">E-mail enviado ao signatário.</p>'
+                if email_sent else
+                ('<p class="flash warning">E-mail não enviado automaticamente. Use o link para compartilhar.</p>')
+            ),
+            detail=url_for("contract_detail", contract_id=contract.id)
+        )
+        return page("Compartilhar contrato", share_content, actor)
 
     if actor.role == ROLE_MASTER:
         tenants = Company.query.filter_by(active=True).order_by(Company.name.asc()).all()
@@ -6203,7 +6221,7 @@ def renew_contract_link(contract_id):
 def public_sign_contract(token):
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     contract = Contract.query.filter_by(signature_token_hash=token_hash).first()
-    if not contract or not contract.signature_expires_at or contract.signature_expires_at <= utc_now():
+    if not contract or contract.status == "Cancelado" or not contract.signature_expires_at or contract.signature_expires_at <= utc_now():
         return render_template_string(
             "<h2>Link inválido ou expirado</h2><p>Solicite à empresa remetente um novo link de assinatura.</p>"
         ), 404
