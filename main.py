@@ -1246,6 +1246,16 @@ th {
         gap: 5px 7px;
     }
     .side-label { display: none; }
+    .sidebar .side-section {
+        display: block;
+        grid-column: 1 / -1;
+        padding: 13px 10px 3px;
+        margin: 5px 0 0;
+        color: #9eb5cc;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 1.1px;
+    }
     .side-link {
         min-width: 0;
         min-height: 46px;
@@ -1322,7 +1332,9 @@ def navigation_items(user):
 
 
 def nav_link(label, endpoint):
-    # Links claros, com indicação visual da página atual.
+    # Cabeçalhos de grupo não são links; itens de navegação continuam acessíveis.
+    if endpoint == "__section__":
+        return '<div class="side-label side-section">' + html.escape(label) + '</div>'
     href = url_for(endpoint)
     active = request.endpoint == endpoint
     return (
