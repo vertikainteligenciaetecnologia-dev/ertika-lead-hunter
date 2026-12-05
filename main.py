@@ -6835,7 +6835,29 @@ def manage_pricing_plans():
             no="selected" if not plan.active else "",
             csrf=csrf_field()
         )
-    return page("Editar planos comerciais", forms)
+    order_rows = ""
+    for order in SubscriptionOrder.query.order_by(
+        SubscriptionOrder.created_at.desc()
+    ).limit(50).all():
+        company = db.session.get(Company, order.company_id)
+        plan = db.session.get(PricingPlan, order.plan_id)
+        order_rows += "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            html.escape(company.trade_name or company.name if company else "Empresa"),
+            html.escape(plan.name if plan else "Plano"),
+            format_money(order.amount),
+            html.escape(order.status),
+            order.created_at.strftime("%d/%m/%Y %H:%M")
+        )
+    content = forms + """
+    <div class="panel">
+      <h3>Pedidos de upgrade e pagamentos</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Empresa</th><th>Plano</th><th>Valor</th><th>Status</th><th>Data</th></tr></thead>
+        <tbody>{rows}</tbody>
+      </table></div>
+    </div>
+    """.format(rows=order_rows or "<tr><td colspan='5'>Nenhum pagamento registrado.</td></tr>")
+    return page("Editar planos comerciais", content)
 
 
 @app.route("/planos/<int:plan_id>/checkout", methods=["POST"])
