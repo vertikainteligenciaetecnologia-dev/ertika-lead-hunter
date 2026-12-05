@@ -1912,9 +1912,9 @@ def login():
               <label for="login-role">Escolha seu perfil</label>
               <select id="login-role" name="role" required>
                 <option value="">Selecione o tipo de acesso</option>
-                <option value="MASTER">MASTER</option>
-                <option value="COMPANY_ADMIN">Administrador da empresa</option>
-                <option value="COLLABORATOR">Colaborador</option>
+                <option value="MASTER" title="Gerencia todas as empresas e equipes da Vértika.">MASTER</option>
+                <option value="COMPANY_ADMIN" title="Acessa somente a própria empresa e seus colaboradores.">Administrador da empresa</option>
+                <option value="COLLABORATOR" title="Acessa somente os leads atribuídos ou autorizados para você.">Colaborador</option>
               </select>
 
               <label>E-mail</label>
