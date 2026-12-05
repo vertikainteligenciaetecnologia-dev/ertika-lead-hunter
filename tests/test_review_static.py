@@ -47,6 +47,14 @@ class ReviewStaticChecks(unittest.TestCase):
             source,
         )
 
+    def test_campaign_profile_supports_long_json_configuration(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        migration = (
+            ROOT / "migrations" / "20261204_multisector_campaigns.sql"
+        ).read_text(encoding="utf-8")
+        self.assertIn("target_profile = db.Column(db.Text)", source)
+        self.assertIn("ALTER COLUMN target_profile TYPE TEXT", migration)
+
     def test_campaign_foreign_key_migration_is_idempotent_and_validated(self):
         migration = (
             ROOT / "migrations" / "20261205_campaign_foreign_keys.sql"
