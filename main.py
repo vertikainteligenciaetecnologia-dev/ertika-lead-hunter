@@ -1394,7 +1394,7 @@ def landing():
                   <a class="btn btn-primary" href="{{ url_for('public_campaign_capture', campaign_id=campaign.id) }}">Tenho interesse</a>
                 </div>
               {% else %}
-                <p class="muted">No momento não há campanhas públicas ativas. Você ainda pode usar o formulário geral de juros e financiamentos abaixo.</p>
+                <p class="muted">No momento não há campanhas públicas ativas. Você ainda pode usar o formulário exclusivo de juros e financiamentos abaixo.</p>
               {% endfor %}
             </div>
           </section>
