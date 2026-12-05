@@ -829,14 +829,15 @@ label {
 small, .muted { color: var(--muted); }
 
 .topbar {
-    min-height: 68px;
+    min-height: 72px;
     background: var(--navy);
     color: white;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     padding: 12px 22px;
-    gap: 15px;
+    gap: 12px 18px;
 }
 
 .brand {
@@ -873,6 +874,77 @@ small, .muted { color: var(--muted); }
     gap: 8px;
     flex-wrap: wrap;
 }
+.global-search {
+    flex: 1 1 300px;
+    max-width: 520px;
+    min-width: 230px;
+    margin: 0 auto;
+}
+.global-search-label {
+    display: block;
+    color: #c7d5e5;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin: 0 0 5px 3px;
+}
+.global-search-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 3px 5px 3px 12px;
+    background: #fff;
+    border: 1px solid #dce5ef;
+    border-radius: 11px;
+    box-shadow: 0 3px 10px rgba(0,0,0,.10);
+}
+.global-search-field svg {
+    width: 17px;
+    height: 17px;
+    flex: 0 0 17px;
+    fill: none;
+    stroke: #718198;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+}
+.global-search-field input {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    margin: 0;
+    padding: 4px 0;
+    border: 0;
+    outline: 0;
+    box-shadow: none;
+    color: #172b45;
+    font-size: 13px;
+}
+.global-search-field button {
+    min-height: 32px;
+    padding: 0 13px;
+    border: 0;
+    border-radius: 8px;
+    background: #173b61;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.history-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid rgba(255,255,255,.17);
+    border-radius: 11px;
+    background: rgba(255,255,255,.06);
+}
+.top-actions .admin-contact {
+    background: rgba(255,255,255,.10);
+    border: 1px solid rgba(255,255,255,.14);
+}
 
 .top-actions a {
     color: #e5edf7;
@@ -889,11 +961,14 @@ small, .muted { color: var(--muted); }
 }
 
 .sidebar {
-    width: 245px;
-    flex-shrink: 0;
+    width: 270px;
+    flex: 0 0 270px;
+    min-height: calc(100vh - 72px);
     background: var(--navy2);
     color: white;
     padding: 18px 12px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .side-label {
@@ -906,17 +981,28 @@ small, .muted { color: var(--muted); }
 }
 
 .side-link {
-    display: block;
-    padding: 11px 12px;
+    display: flex;
+    align-items: center;
+    min-height: 43px;
+    padding: 10px 12px;
     color: #d8e3ef;
-    border-radius: 8px;
+    border-radius: 9px;
     margin: 3px 0;
     font-size: 13px;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    transition: background .16s ease, color .16s ease;
 }
-
 .side-link:hover {
     background: #1a3a5e;
     color: white;
+}
+.side-link.is-active {
+    background: #21496f;
+    color: #fff;
+    font-weight: 750;
+    box-shadow: inset 3px 0 0 var(--gold2);
 }
 
 .main {
@@ -1055,8 +1141,34 @@ th {
     font-size: 12px;
 }
 
-.history-arrow { border:1px solid rgba(255,255,255,.22); background:rgba(255,255,255,.08); color:#fff; border-radius:50%; width:34px; height:34px; padding:0; display:inline-flex; align-items:center; justify-content:center; font-size:18px; cursor:pointer; }
-.history-arrow:hover { background:rgba(255,255,255,.18); }
+.history-arrow {
+    border: 0;
+    background: transparent;
+    color: #eaf1f8;
+    border-radius: 8px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background .16s ease, color .16s ease;
+}
+.history-arrow svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.history-arrow:hover { background: rgba(255,255,255,.15); color: #fff; }
+.history-arrow:focus-visible, .global-search-field button:focus-visible, .side-link:focus-visible {
+    outline: 2px solid var(--gold2);
+    outline-offset: 2px;
+}
 .auth-links {
     display: flex;
     justify-content: space-between;
@@ -1126,23 +1238,37 @@ th {
     .layout { display: block; }
     .sidebar {
         width: 100%;
-        display: flex;
-        overflow-x: auto;
-        padding: 8px;
-        gap: 5px;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        overflow: visible;
+        padding: 10px;
+        gap: 5px 7px;
     }
     .side-label { display: none; }
     .side-link {
-        white-space: nowrap;
+        min-width: 0;
+        min-height: 46px;
         margin: 0;
+        white-space: normal;
+        font-size: 12px;
     }
     .main { padding: 17px; }
     .grid { grid-template-columns: 1fr; }
+    .topbar { align-items: center; }
+    .global-search { order: 3; flex-basis: 100%; max-width: none; }
+    .top-actions { margin-left: auto; }
 }
 
 @media(max-width: 520px) {
-    .topbar { align-items: flex-start; }
-    .top-actions { justify-content: flex-end; }
+    .topbar { padding: 12px 14px; gap: 10px; }
+    .brand { flex: 1 1 auto; }
+    .top-actions { gap: 5px; }
+    .top-actions a { padding: 7px 8px; font-size: 12px; }
+    .global-search { min-width: 100%; }
+    .global-search-field { min-height: 42px; }
+    .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .side-link { min-height: 50px; padding: 9px 10px; font-size: 12px; }
     .auth-card { padding: 22px; }
     .hero { padding: 55px 18px; }
 }
@@ -1195,13 +1321,13 @@ def navigation_items(user):
 
 
 def nav_link(label, endpoint):
-    # Não mascarar rotas inexistentes com links "#" sem ação.
+    # Links claros, com indicação visual da página atual.
     href = url_for(endpoint)
-
+    active = request.endpoint == endpoint
     return (
-        '<a class="side-link" href="'
+        '<a class="side-link' + (' is-active' if active else '') + '" href="'
         + html.escape(href)
-        + '">'
+        + '"' + (' aria-current="page"' if active else '') + '>'
         + html.escape(label)
         + '</a>'
     )
@@ -1256,13 +1382,24 @@ def page(title, content, user=None):
           <small>LEAD HUNTER · {{ company_name }}</small>
         </div>
       </div>
+      <form class="global-search" method="get" action="{{ url_for('global_search') }}" role="search" aria-label="Pesquisa global">
+        <span class="global-search-label">Pesquisa global</span>
+        <div class="global-search-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 5 5"></path></svg>
+          <input type="search" name="q" placeholder="Pesquisar leads, empresas, telefone..." aria-label="Pesquisar em todo o sistema">
+          <button type="submit">Buscar</button>
+        </div>
+      </form>
       <div class="top-actions">
-        {% if admin_contact %}<a class="btn btn-light" href="{{ admin_contact }}" target="_blank" rel="noopener">Falar com minha administração</a>{% endif %}
-        <button type="button" class="history-arrow" onclick="history.back()" aria-label="Voltar" title="Voltar">←</button>
-        <button type="button" class="history-arrow" onclick="history.forward()" aria-label="Avançar" title="Avançar">→</button>
-        <a href="{{ url_for('dashboard') }}">Início</a>
-        <a href="{{ url_for('global_search') }}">Buscar</a>
-        <a href="{{ url_for('help_center') }}">Ajuda</a>
+        <div class="history-controls" role="group" aria-label="Navegação entre páginas">
+          <button type="button" class="history-arrow" onclick="if(history.length > 1) history.back()" aria-label="Voltar à página anterior" title="Voltar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7"></path></svg>
+          </button>
+          <button type="button" class="history-arrow" onclick="history.forward()" aria-label="Avançar para a próxima página" title="Avançar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 5 7 7-7 7"></path></svg>
+          </button>
+        </div>
+        {% if admin_contact %}<a class="admin-contact" href="{{ admin_contact }}" target="_blank" rel="noopener">Falar com minha administração</a>{% endif %}
         <a href="{{ url_for('change_password') }}">Minha senha</a>
         <a href="{{ url_for('logout') }}">Sair</a>
       </div>
@@ -1298,7 +1435,7 @@ def page(title, content, user=None):
         </script>
       </main>
     </div>
-    <a class="help-float" href="{{ url_for('help_center') }}">Precisa de ajuda?</a>
+
     """
 
     role_names = {
