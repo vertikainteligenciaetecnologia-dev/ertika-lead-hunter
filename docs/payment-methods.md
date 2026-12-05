@@ -26,5 +26,6 @@ Para testar pagamentos reais pelo Asaas, configurar no serviço de homologação
 - ASAAS_API_KEY (chave de sandbox)
 - ASAAS_WEBHOOK_TOKEN (token secreto do webhook)
 - ASAAS_BASE_URL=https://api-sandbox.asaas.com/v3
+- ASAAS_SUCCESS_URL (opcional; somente se o domínio estiver cadastrado na conta Asaas)
 
 Não usar chaves de produção na homologação. O plano só é ativado após evento de pagamento confirmado recebido com token válido.
