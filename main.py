@@ -7525,6 +7525,37 @@ TEAM_MODELS = register_team_operations(
 )
 
 
+def migrate_legacy_finance_campaign_labels():
+    """Corrige rótulos antigos de campanhas financeiras sem alterar leads."""
+    finance_terms = ("juros", "financiamento", "empréstimo", "emprestimo", "consignado", "crédito", "credito")
+    changed = 0
+    candidates = Campaign.query.filter_by(offer="Prospecção empresarial").all()
+    for campaign in candidates:
+        context = ((campaign.segment or "") + " " + (campaign.name or "")).lower()
+        if not any(term in context for term in finance_terms):
+            continue
+        campaign.offer = "Juros e financiamentos"
+        if not campaign.description or "funil independente criado pela captação automática" in campaign.description.lower():
+            campaign.description = "Captação de interessados em juros e financiamentos, com formulário específico e consentimento."
+        if campaign.company_id is None:
+            try:
+                profile = json.loads(campaign.target_profile or "{}")
+                if not isinstance(profile, dict):
+                    profile = {"legacy_target_profile": str(campaign.target_profile or "")}
+            except (TypeError, ValueError):
+                profile = {"legacy_target_profile": str(campaign.target_profile or "")}
+            profile["requires_opt_in"] = True
+            profile["source"] = "Formulário público com consentimento"
+            profile["capture_mode"] = "public_form"
+            campaign.target_profile = json.dumps(profile, ensure_ascii=False)
+        campaign.updated_at = utc_now()
+        changed += 1
+    if changed:
+        db.session.commit()
+        logger.info("Campanhas financeiras antigas corrigidas: %s", changed)
+    return changed
+
+
 def initialize_database():
     with app.app_context():
         db.create_all()
@@ -7538,6 +7569,7 @@ def initialize_database():
                 )
 
         add_missing_columns()
+        migrate_legacy_finance_campaign_labels()
         seed_help_articles()
         bootstrap_master()
         db.session.commit()
