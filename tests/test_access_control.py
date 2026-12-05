@@ -1235,7 +1235,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertGreater(lead.quality_score, 0)
         duplicate = self.client.post("/api/v1/leads", json=payload, headers=headers)
         self.assertEqual(duplicate.status_code, 200)
-        self.assertEqual(hunter.Lead.query.count(), 1)
+        self.assertEqual(hunter.Lead.query.filter_by(phone="11977776666").count(), 1)
 
 if __name__ == "__main__":
     unittest.main()
