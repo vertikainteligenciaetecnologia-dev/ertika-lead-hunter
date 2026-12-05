@@ -16,14 +16,13 @@ class ReviewStaticChecks(unittest.TestCase):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
-    def test_login_has_explicit_mobile_friendly_role_choices(self):
+    def test_login_has_compact_profile_dropdown(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
-        start = source.index('<fieldset class="login-role-picker"')
-        end = source.index("</fieldset>", start) + len("</fieldset>")
+        start = source.index('<select id="login-role" name="role"')
+        end = source.index("</select>", start) + len("</select>")
         selector = source[start:end]
-        self.assertIn('type="radio"', selector)
-        self.assertIn('name="role"', selector)
         self.assertIn('required', selector)
+        self.assertNotIn('type="radio"', selector)
         for value in ("MASTER", "COMPANY_ADMIN", "COLLABORATOR"):
             with self.subTest(role=value):
                 self.assertIn(f'value="{value}"', selector)
@@ -138,6 +137,32 @@ class ReviewStaticChecks(unittest.TestCase):
         self.assertIn('id="old-password"', source)
         self.assertIn('id="new-password"', source)
         self.assertIn('id="confirm-password"', source)
+
+    def test_team_operations_are_registered_and_company_scoped(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        module = (ROOT / "team_operations.py").read_text(encoding="utf-8")
+        self.assertIn("register_team_operations(", source)
+        for route in (
+            '"/leads/disponiveis"', '"/ponto"', '"/equipe/ponto"',
+            '"/api/equipe/presenca"', '"/empresa/cobrancas"',
+            '"/equipe/vendas"',
+        ):
+            with self.subTest(route=route):
+                self.assertIn(route, module)
+        self.assertIn("assigned_user_id=None", module)
+        self.assertIn("target.company_id != actor.company_id", module)
+
+    def test_plan_checkout_offers_requested_payment_methods(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        for method in ("PIX", "CREDIT_CARD", "DEBIT_CARD", "BOLETO"):
+            with self.subTest(method=method):
+                self.assertIn('value="{}"'.format(method), source)
+        self.assertIn('result = asaas_request("/paymentLinks", payload)', source)
+        self.assertIn('event_type in ("CHECKOUT_PAID", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED")', source)
+
+    def test_company_admin_cannot_create_platform_invoice(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('@roles_required(ROLE_MASTER)\ndef create_invoice():', source)
 
 
 if __name__ == "__main__":
