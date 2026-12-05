@@ -114,43 +114,26 @@ def register_team_operations(
             abort(404)
         if request.method == "POST":
             company_id = safe_int(request.form.get("company_id"))
-            assignee_id = safe_int(request.form.get("assigned_user_id"))
             company = db.session.get(Company, company_id) if company_id else None
             if not company or not company.active:
                 flash("Selecione uma empresa ativa para receber este lead.", "warning")
                 return redirect(url_for("distribute_global_lead", lead_id=lead.id))
-            assignee = None
-            if assignee_id:
-                assignee = User.query.filter_by(
-                    id=assignee_id, company_id=company.id,
-                    role=ROLE_COLLABORATOR, active=True
-                ).first()
-                if not assignee:
-                    abort(400, description="O colaborador selecionado não pertence à empresa escolhida.")
             lead.company_id = company.id
-            lead.assigned_user_id = assignee.id if assignee else None
+            lead.assigned_user_id = None
             lead.updated_at = utc_now()
             audit("LEAD_DISTRIBUIDO_PARA_EMPRESA", "Lead #{} · empresa {}".format(lead.id, company.id), company_id=company.id, user_id=current_user().id)
             db.session.commit()
-            flash("Lead encaminhado para a empresa. {}".format("Foi atribuído ao colaborador selecionado." if assignee else "Ficou disponível para a equipe assumir."), "success")
+            flash("Lead encaminhado para a empresa e disponibilizado para a equipe assumir.", "success")
             return redirect(url_for("lead_detail", lead_id=lead.id))
         companies = Company.query.filter_by(active=True).order_by(Company.name.asc()).all()
         options = "".join("<option value='{}'>{}</option>".format(
             item.id, __import__("html").escape(item.trade_name or item.name)
         ) for item in companies)
-        collaborators = User.query.filter_by(
-            company_id=lead.company_id, role=ROLE_COLLABORATOR, active=True
-        ).order_by(User.name.asc()).all() if lead.company_id else []
-        people = "<option value=''>Disponível para a equipe assumir</option>" + "".join(
-            "<option value='{}'>{}</option>".format(item.id, __import__("html").escape(item.name))
-            for item in collaborators
-        )
         return page("Distribuir lead entre empresas", """
-          <div class="panel"><p>O lead ficará isolado dentro da empresa escolhida. Se não selecionar um colaborador, ficará disponível para os colaboradores dessa empresa assumirem.</p>
+          <div class="panel"><p>O lead ficará isolado dentro da empresa escolhida e aparecerá como oportunidade disponível para os colaboradores assumirem.</p>
           <form method="post">{}<label>Empresa destinatária</label><select name="company_id" required>{}</select>
-          <label>Colaborador (opcional)</label><select name="assigned_user_id">{}</select>
           <button class="btn btn-primary">Distribuir lead</button></form></div>
-        """.format(csrf_field(), options, people), current_user())
+        """.format(csrf_field(), options), current_user())
 
     @app.route("/leads/disponiveis")
     @login_required
