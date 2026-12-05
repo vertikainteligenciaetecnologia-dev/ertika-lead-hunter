@@ -28,6 +28,13 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         except (TypeError, ValueError):
             return {}
 
+    def read_config(campaign):
+        try:
+            value = json.loads(campaign.qualification_questions or "{}")
+            return value if isinstance(value, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
     def field_map(field_data):
         result = {}
         for field in field_data or []:
@@ -70,10 +77,11 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
     def find_campaign(form_id):
         for campaign in Campaign.query.filter_by(status="Ativa").all():
             profile = read_profile(campaign)
+            config = read_config(campaign)
             if (profile.get("kind") == "VH_INTENT_CAPTURE"
                     and profile.get("provider") == "Meta Lead Ads"
-                    and str(profile.get("meta_form_id") or "") == str(form_id)):
-                return campaign, profile
+                    and str(config.get("meta_form_id") or "") == str(form_id)):
+                return campaign, config
         return None, None
 
     def ingest(lead_id, page_id=None):
@@ -158,14 +166,14 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         if profile.get("kind") != "VH_INTENT_CAPTURE" or profile.get("provider") != "Meta Lead Ads":
             abort(404)
         if request.method == "POST":
-            profile["meta_form_id"] = clean_text(request.form.get("form_id"), 100)
-            profile["meta_consent_field"] = clean_text(request.form.get("consent_field"), 100).lower()
-            profile["meta_consent_text"] = clean_text(request.form.get("consent_text"), 1500)
-            profile["meta_share_field"] = clean_text(request.form.get("share_field"), 100).lower()
-            if not profile["meta_form_id"] or not profile["meta_consent_field"] or not profile["meta_consent_text"]:
+            config["meta_form_id"] = clean_text(request.form.get("form_id"), 100)
+            config["meta_consent_field"] = clean_text(request.form.get("consent_field"), 100).lower()
+            config["meta_consent_text"] = clean_text(request.form.get("consent_text"), 1500)
+            config["meta_share_field"] = clean_text(request.form.get("share_field"), 100).lower()
+            if not config["meta_form_id"] or not config["meta_consent_field"] or not config["meta_consent_text"]:
                 flash("Informe o ID do formulário, o campo de consentimento e o texto de autorização.", "warning")
             else:
-                campaign.target_profile = json.dumps(profile, ensure_ascii=False)
+                campaign.qualification_questions = json.dumps(config, ensure_ascii=False)
                 campaign.updated_at = utc_now()
                 audit("META_FORM_CONFIGURADO", "Formulário {}".format(profile["meta_form_id"]),
                       company_id=None, user_id=current_user().id)
@@ -190,10 +198,10 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         <p>O app Meta também precisa estar aprovado para leads_retrieval, pages_manage_metadata e permissões aplicáveis; a Página precisa assinar o evento leadgen.</p></div>
         """.format(
             csrf=csrf_field(),
-            form_id=clean_text(profile.get("meta_form_id"),100),
-            consent_field=clean_text(profile.get("meta_consent_field"),100),
-            consent_text=clean_text(profile.get("meta_consent_text"),1500),
-            share_field=clean_text(profile.get("meta_share_field"),100),
+            form_id=clean_text(config.get("meta_form_id"),100),
+            consent_field=clean_text(config.get("meta_consent_field"),100),
+            consent_text=clean_text(config.get("meta_consent_text"),1500),
+            share_field=clean_text(config.get("meta_share_field"),100),
         )
         return page("Configurar Meta Lead Ads", content, current_user())
 
