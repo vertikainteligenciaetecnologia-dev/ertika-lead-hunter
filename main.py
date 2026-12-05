@@ -1664,6 +1664,8 @@ def login():
     if current_user():
         return redirect(url_for("dashboard"))
 
+    requested_company_id = safe_int(request.args.get("empresa"))
+
     if request.method == "POST":
         email = normalize_email(request.form.get("email"))
         password = request.form.get("password", "")
@@ -1679,6 +1681,8 @@ def login():
                     if user.company_id else None
                 )
                 company_allowed = bool(company and company.active)
+                if requested_company_id and user.company_id != requested_company_id:
+                    company_allowed = False
         except SQLAlchemyError:
             db.session.rollback()
             logger.exception("Falha ao consultar usuário durante o login.")
@@ -1725,7 +1729,6 @@ def login():
             return redirect(url_for("dashboard"))
 
     login_company = None
-    requested_company_id = safe_int(request.args.get("empresa"))
     if requested_company_id:
         login_company = db.session.get(Company, requested_company_id)
         if login_company and not login_company.active:
