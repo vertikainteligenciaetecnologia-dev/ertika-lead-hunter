@@ -355,11 +355,17 @@ class AccessControlTests(unittest.TestCase):
         self.assertIsNone(self.lead_b.assigned_user_id)
 
     def test_admin_team_presence_is_limited_to_own_company(self):
+        collaborator_b = self.make_user(
+            "collab-b@test.local", hunter.ROLE_COLLABORATOR, self.company_b.id
+        )
+        hunter.db.session.commit()
         self.login_as(self.admin_a)
         response = self.client.get("/api/equipe/presenca")
         self.assertEqual(response.status_code, 200)
         data = response.get_json()
-        self.assertTrue(all(person["id"] != self.admin_b.id for person in data["team"]))
+        ids = {person["id"] for person in data["team"]}
+        self.assertIn(self.collab_a.id, ids)
+        self.assertNotIn(collaborator_b.id, ids)
 
     def test_collaborator_cannot_access_company_billing_or_team_attendance(self):
         self.login_as(self.collab_a)
