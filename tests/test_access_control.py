@@ -1696,8 +1696,9 @@ class AccessControlTests(unittest.TestCase):
         page = self.client.get("/planos")
         token = self.csrf_from(page)
         plan = hunter.PricingPlan.query.filter_by(code="avancado").one()
-        with patch("main.asaas_request", return_value={"id": "link_paid_123", "url": "https://asaas.com/paymentLink/paid123"}):
+        with patch("main.asaas_request", return_value={"id": "link_paid_123", "url": "https://asaas.com/paymentLink/paid123"}) as mocked:
             self.client.post(f"/planos/{plan.id}/checkout", data={"_csrf_token": token, "payment_method": "BOLETO"})
+        self.assertEqual(mocked.call_args.args[1]["dueDateLimitDays"], 10)
         order = hunter.SubscriptionOrder.query.one()
         previous_token = os.environ.get("ASAAS_WEBHOOK_TOKEN")
         os.environ["ASAAS_WEBHOOK_TOKEN"] = "webhook-test-secret"
