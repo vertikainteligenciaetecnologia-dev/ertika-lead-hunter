@@ -115,4 +115,15 @@ def register_vertika_profile(app, db, current_user, roles_required,
         page, _main.url_for, html, _main.format_money
     )
 
+    # Ferramentas de atendimento do colaborador: registro de ligação
+    # separado da atualização de status, com ações de contato autorizadas.
+    from collaborator_lead_tools import register_collaborator_lead_tools
+    import main as _lead_tools_main
+    register_collaborator_lead_tools(
+        app, db, _lead_tools_main.Lead, _lead_tools_main.ContactLog,
+        _lead_tools_main.login_required, _lead_tools_main.get_lead_or_404,
+        current_user, _lead_tools_main.clean_text,
+        _lead_tools_main.normalize_phone, utc_now, csrf_field
+    )
+
     return get_profile
