@@ -4737,6 +4737,10 @@ def help_center():
          "Uma campanha define segmento, oferta, público desejado, região e critérios de qualificação. A fonte envia os dados autorizados; o sistema registra a origem e associa a oportunidade à campanha. Campanha criada não significa que anúncios ou conectores externos já estejam ativos."),
         ("Campanhas", "Captação", "Como interpretar a qualidade do lead",
          "Use os dados declarados pela pessoa, a compatibilidade com a oferta e a região atendida. Confira telefone e respostas antes de abordar. Não trate uma pontuação como garantia de compra ou aprovação."),
+        ("Pesquisa de mercado", "Captação", "Como pesquisar um mercado antes de criar campanha",
+         "Defina primeiro o problema que a empresa resolve, o tipo de negócio que sente esse problema, a região atendida e os sinais verificáveis de necessidade. Compare concorrentes, canais de aquisição, linguagem usada pelos clientes e perguntas frequentes. Registre a fonte e a data de cada observação. Não compre listas, não raspe dados pessoais e não considere telefone público como autorização para contato."),
+        ("Pesquisa de mercado", "Captação", "Como evitar leads frios e fontes de baixa qualidade",
+         "Priorize manifestações de interesse em formulários próprios, campanhas oficiais de geração de cadastro, parceiros com base legal e integrações autorizadas. Exija origem identificável, consentimento aplicável, campanha vinculada e dados mínimos de qualificação. Faça um lote de teste, meça contatos válidos, respostas, qualificados e conversões antes de aumentar o investimento. Pause fontes com dados inválidos, reclamações ou ausência de consentimento."),
         ("Integrações", "Captação", "Como conectar uma fonte por webhook",
          "No perfil MASTER, abra Integrações, crie uma fonte e guarde o token exibido uma única vez. Configure o serviço autorizado para enviar POST JSON ao endpoint informado com Authorization: Bearer SEU_TOKEN. Faça primeiro um teste com dados fictícios e consentimento de teste. Nunca compartilhe o token em mensagens ou repositórios."),
         ("Integrações", "Captação", "Por que uma integração não está recebendo leads",
@@ -4804,6 +4808,11 @@ def help_center():
           <a class="btn btn-light" href="{url}">Limpar</a></div>
       </form>
     </div>
+    <div class="panel">
+      <h3>Acesso rápido</h3>
+      <a class="btn btn-primary" href="{calculator_url}">Abrir calculadora de redução de juros</a>
+      <a class="btn btn-light" href="#central-support">Falar com o suporte</a>
+    </div>
     <div class="grid">
       <div class="panel"><b>Primeiros passos</b><p class="muted">Login, navegação e recuperação de acesso.</p></div>
       <div class="panel"><b>Operação</b><p class="muted">Leads, campanhas, qualificação e acompanhamento.</p></div>
@@ -4854,11 +4863,11 @@ def help_center():
           var list = document.createElement("ul");
           matches.forEach(function (item) {
             var li = document.createElement("li");
-            var link = document.createElement("a");
-            link.href = "#" + (item.article.id || "");
-            link.textContent = item.article.querySelector("summary") ? item.article.querySelector("summary").textContent.trim() : "Abrir orientação";
-            link.addEventListener("click", function () { item.article.open = true; });
-            li.appendChild(link); list.appendChild(li);
+            var title = document.createElement("b");
+            title.textContent = item.article.querySelector("summary") ? item.article.querySelector("summary").textContent.trim() : "Orientação";
+            var excerpt = document.createElement("p");
+            excerpt.textContent = item.article.querySelector("p") ? item.article.querySelector("p").textContent.slice(0, 420) : "";
+            li.appendChild(title); li.appendChild(excerpt); list.appendChild(li);
           });
           output.appendChild(list);
         } else {
@@ -4870,8 +4879,8 @@ def help_center():
       });
     })();
     </script>
-    """.format(url=url_for("help_center"), q=html.escape(term), options=options,
-               count=len(items), cards=cards)
+    """.format(url=url_for("help_center"), calculator_url=url_for("interest_calculator"),
+               q=html.escape(term), options=options, count=len(items), cards=cards)
     return page("Central de Ajuda", content, user)
 
 
