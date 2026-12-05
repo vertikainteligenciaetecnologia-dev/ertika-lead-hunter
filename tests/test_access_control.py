@@ -1607,12 +1607,15 @@ class AccessControlTests(unittest.TestCase):
         page = self.client.get("/planos")
         token = self.csrf_from(page)
         plan = hunter.PricingPlan.query.filter_by(code="intermediario").one()
-        with patch("main.asaas_request", return_value={"id": "checkout_test_123"}):
-            response = self.client.post(f"/planos/{plan.id}/checkout", data={"_csrf_token": token})
+        with patch("main.asaas_request", return_value={"id": "link_test_123", "url": "https://asaas.com/paymentLink/test123"}) as mocked:
+            response = self.client.post(f"/planos/{plan.id}/checkout", data={"_csrf_token": token, "payment_method": "PIX"})
         self.assertEqual(response.status_code, 302)
         order = hunter.SubscriptionOrder.query.one()
         self.assertEqual(order.status, "PENDING")
-        self.assertIn("checkoutSession/show?id=checkout_test_123", order.checkout_url)
+        self.assertEqual(order.checkout_id, "link_test_123")
+        self.assertEqual(order.checkout_url, "https://asaas.com/paymentLink/test123")
+        self.assertEqual(order.payment_method, "PIX")
+        self.assertEqual(mocked.call_args.args[0], "/paymentLinks")
         self.assertEqual(self.company_a.plan_name, "Inicial")
 
     def test_asaas_webhook_activates_plan_only_after_verified_paid_event(self):
@@ -1623,17 +1626,17 @@ class AccessControlTests(unittest.TestCase):
         page = self.client.get("/planos")
         token = self.csrf_from(page)
         plan = hunter.PricingPlan.query.filter_by(code="avancado").one()
-        with patch("main.asaas_request", return_value={"id": "checkout_paid_123"}):
-            self.client.post(f"/planos/{plan.id}/checkout", data={"_csrf_token": token})
+        with patch("main.asaas_request", return_value={"id": "link_paid_123", "url": "https://asaas.com/paymentLink/paid123"}):
+            self.client.post(f"/planos/{plan.id}/checkout", data={"_csrf_token": token, "payment_method": "BOLETO"})
         order = hunter.SubscriptionOrder.query.one()
         previous_token = os.environ.get("ASAAS_WEBHOOK_TOKEN")
         os.environ["ASAAS_WEBHOOK_TOKEN"] = "webhook-test-secret"
         try:
             payload = {
                 "id": "evt_test_001",
-                "event": "CHECKOUT_PAID",
-                "checkout": {
-                    "id": order.checkout_id,
+                "event": "PAYMENT_CONFIRMED",
+                "payment": {
+                    "id": "pay_test_001",
                     "externalReference": order.external_reference
                 }
             }
