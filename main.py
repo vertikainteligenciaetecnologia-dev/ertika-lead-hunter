@@ -550,7 +550,7 @@ class SubscriptionOrder(db.Model):
     external_reference = db.Column(db.String(120), unique=True, nullable=False)
     checkout_id = db.Column(db.String(100), unique=True)
     checkout_url = db.Column(db.String(500))
-    payment_method = db.Column(db.String(24), default="PIX")
+    payment_method = db.Column(db.String(24), nullable=False, default="PIX")
     amount = db.Column(db.Float, nullable=False)
     status = db.Column(db.String(40), default="PENDING")
     created_at = db.Column(db.DateTime, default=utc_now)
@@ -5858,7 +5858,7 @@ def add_missing_columns():
             "contract_end": "DATE"
         },
         "subscription_orders": {
-            "payment_method": "VARCHAR(24) DEFAULT 'PIX'"
+            "payment_method": "VARCHAR(24) NOT NULL DEFAULT 'PIX'"
         },
         "contracts": {
             "template_type": "VARCHAR(60)",
