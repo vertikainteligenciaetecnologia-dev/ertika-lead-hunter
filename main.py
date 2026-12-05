@@ -4812,9 +4812,64 @@ def help_center():
     </div>
     <h3>Artigos e tutoriais ({count})</h3>
     {cards}
-    <div class="panel"><h3>Precisa de ajuda humana?</h3>
-      <p>Fale com o administrador da sua empresa. Se o problema envolver acesso, informe o horário, a página e a mensagem de erro — nunca envie sua senha ou token.</p>
+    <div class="panel" id="hunter-assistant">
+      <h3>Assistente da Central de Ajuda</h3>
+      <p class="muted">Faça uma pergunta sobre campanhas, leads, acessos, integrações ou uso do sistema. O assistente procura nos tutoriais oficiais desta central e indica os artigos mais próximos; não acessa dados privados nem substitui o suporte humano.</p>
+      <form id="hunterAssistantForm" class="grid">
+        <div><label for="hunterAssistantQuestion">Como posso ajudar?</label>
+          <input id="hunterAssistantQuestion" maxlength="180" placeholder="Ex.: como criar uma campanha?" required></div>
+        <div style="align-self:end"><button class="btn btn-primary" type="submit">Perguntar</button></div>
+      </form>
+      <div id="hunterAssistantAnswer" aria-live="polite" class="panel" hidden></div>
     </div>
+    <div class="panel" id="central-support">
+      <h3>Fale com a Central da Zashka</h3>
+      <p>Para suporte de acesso, dúvidas de funcionamento ou comunicação de falhas, entre em contato pelos canais oficiais:</p>
+      <p><b>E-mail:</b> <a href="mailto:vertikainteligenciaetecnologia@gmail.com">vertikainteligenciaetecnologia@gmail.com</a></p>
+      <p><b>Telefone/WhatsApp:</b> <a href="https://wa.me/5511948944355" target="_blank" rel="noopener noreferrer">(11) 94894-4355</a></p>
+      <p class="muted">Ao pedir suporte, informe seu nome, empresa, módulo, horário aproximado e mensagem de erro. Nunca envie senha, token de integração ou código de recuperação.</p>
+    </div>
+    <script>
+    (function () {
+      var form = document.getElementById("hunterAssistantForm");
+      if (!form) return;
+      var input = document.getElementById("hunterAssistantQuestion");
+      var output = document.getElementById("hunterAssistantAnswer");
+      var articles = Array.prototype.slice.call(document.querySelectorAll(".help-article"));
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var question = (input.value || "").toLocaleLowerCase("pt-BR").trim();
+        var words = question.split(/[^a-z0-9áéíóúãõâêôç]+/i).filter(function (w) { return w.length > 2; });
+        var matches = articles.map(function (article) {
+          var text = article.textContent.toLocaleLowerCase("pt-BR");
+          var score = words.reduce(function (sum, word) { return sum + (text.indexOf(word) >= 0 ? 1 : 0); }, 0);
+          return {article: article, score: score};
+        }).filter(function (item) { return item.score > 0; })
+          .sort(function (a, b) { return b.score - a.score; }).slice(0, 3);
+        output.replaceChildren();
+        var heading = document.createElement("b");
+        heading.textContent = matches.length ? "Encontrei estas orientações:" : "Não encontrei um artigo com esses termos.";
+        output.appendChild(heading);
+        if (matches.length) {
+          var list = document.createElement("ul");
+          matches.forEach(function (item) {
+            var li = document.createElement("li");
+            var link = document.createElement("a");
+            link.href = "#" + (item.article.id || "");
+            link.textContent = item.article.querySelector("summary") ? item.article.querySelector("summary").textContent.trim() : "Abrir orientação";
+            link.addEventListener("click", function () { item.article.open = true; });
+            li.appendChild(link); list.appendChild(li);
+          });
+          output.appendChild(list);
+        } else {
+          var help = document.createElement("p");
+          help.textContent = "Tente palavras como campanha, webhook, senha, colaborador, consentimento ou calculadora. Se precisar, fale com a Central pelos contatos abaixo.";
+          output.appendChild(help);
+        }
+        output.hidden = false;
+      });
+    })();
+    </script>
     """.format(url=url_for("help_center"), q=html.escape(term), options=options,
                count=len(items), cards=cards)
     return page("Central de Ajuda", content, user)
