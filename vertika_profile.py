@@ -104,4 +104,15 @@ def register_vertika_profile(app, db, current_user, roles_required,
         )
         return page("Dados institucionais da Vértika", content, current_user())
 
+    # Corrige a montagem do botão "Criar contrato": a versão anterior
+    # concatenava o HTML antes de aplicar format(), deixando {new_url} literal.
+    # O patch é registrado depois que main.py já declarou os modelos e rotas.
+    import main as _main
+    from contract_ui_patch import register_contract_list_patch
+    register_contract_list_patch(
+        app, _main.Contract, _main.Company, current_user,
+        roles_required, _main.ROLE_MASTER, _main.ROLE_ADMIN,
+        page, _main.url_for, html, _main.format_money
+    )
+
     return get_profile
