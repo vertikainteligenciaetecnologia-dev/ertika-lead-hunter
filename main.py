@@ -1914,17 +1914,17 @@ def login():
                 <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
                   <input type="radio" name="role" value="MASTER" required
                          style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
-                  <span><strong>MASTER</strong><small style="display:block;color:#718096">Acesso geral da plataforma</small></span>
+                  <span><strong>MASTER</strong><small style="display:block;color:#718096">Gerencia todas as empresas e equipes da Vértika.</small></span>
                 </label>
                 <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
                   <input type="radio" name="role" value="COMPANY_ADMIN" required
                          style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
-                  <span><strong>Administrador da empresa</strong><small style="display:block;color:#718096">Gestão da empresa e equipe</small></span>
+                  <span><strong>Administrador da empresa</strong><small style="display:block;color:#718096">Acessa somente a própria empresa e seus colaboradores.</small></span>
                 </label>
                 <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
                   <input type="radio" name="role" value="COLLABORATOR" required
                          style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
-                  <span><strong>Colaborador</strong><small style="display:block;color:#718096">Acesso aos leads autorizados</small></span>
+                  <span><strong>Colaborador</strong><small style="display:block;color:#718096">Acessa somente os leads atribuídos ou autorizados para você.</small></span>
                 </label>
               </fieldset>
 
