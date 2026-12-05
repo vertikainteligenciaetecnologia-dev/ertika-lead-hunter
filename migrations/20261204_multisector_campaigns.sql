@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
     segment VARCHAR(120) NOT NULL,
     offer VARCHAR(180) NOT NULL,
     description TEXT,
-    target_profile VARCHAR(500),
+    target_profile TEXT,
     region VARCHAR(180),
     status VARCHAR(30) NOT NULL DEFAULT 'Rascunho',
     qualification_questions TEXT,
@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS campaigns (
     created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+-- O perfil armazena JSON de configuração e pode ultrapassar 500 caracteres.
+ALTER TABLE campaigns
+    ALTER COLUMN target_profile TYPE TEXT;
 
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS campaign_id INTEGER NULL;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_id INTEGER NULL;
