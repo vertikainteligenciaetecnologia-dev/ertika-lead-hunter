@@ -470,7 +470,7 @@ class Contract(db.Model):
     )
     title = db.Column(db.String(180), nullable=False)
     status = db.Column(db.String(50), default="Pendente")
-    amount = db.Column(db.Float, default=0)
+    amount = db.Column("value", db.Float, default=0)
     start_date = db.Column(db.Date)
     end_date = db.Column(db.Date)
     notes = db.Column(db.Text)
