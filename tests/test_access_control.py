@@ -621,7 +621,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(self.company_a.lead_limit, 100)
 
     def test_invoice_creation_button_saves_charge(self):
-        self.login_as(self.admin_a)
+        self.login_as(self.master)
         page = self.client.get("/financeiro/nova")
         token = self.csrf_from(page)
         response = self.client.post(
