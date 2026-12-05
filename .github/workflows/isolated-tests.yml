@@ -1,5 +1,5 @@
 name: Isolated application tests
-# Runs syntax checks and isolated access-control, pricing and billing tests on every audit branch update, including the current billing, quota and final test fixture updates.
+# Runs syntax checks and isolated access-control, pricing and billing tests on every audit branch update, including the current billing, quota and final CSRF and contract form fixes.
 
 'on':
   push:
