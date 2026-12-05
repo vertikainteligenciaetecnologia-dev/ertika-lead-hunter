@@ -853,6 +853,12 @@ class AccessControlTests(unittest.TestCase):
     def test_auto_distribution_respects_company_lead_limit(self):
         self.create_source("Fonte limitada", "limit-token")
         self.company_b.lead_limit = 1
+        hunter.db.session.add(hunter.RoutingLog(
+            lead_id=self.lead_b.id,
+            company_id=self.company_b.id,
+            reason="Lead distribuído anteriormente neste mês",
+            created_at=hunter.utc_now(),
+        ))
         rule = hunter.RoutingRule(
             name="Destino lotado",
             modality=hunter.MODALITIES[0],
@@ -1469,10 +1475,11 @@ class AccessControlTests(unittest.TestCase):
         self.company_a.email = "financeiro@empresa-a.test"
         hunter.db.session.commit()
         self.login_as(self.admin_a)
-        self.client.get("/planos")
+        page = self.client.get("/planos")
+        token = self.csrf_from(page)
         plan = hunter.PricingPlan.query.filter_by(code="intermediario").one()
         with patch("main.asaas_request", return_value={"id": "checkout_test_123"}):
-            response = self.client.post(f"/planos/{plan.id}/checkout")
+            response = self.client.post(f"/planos/{plan.id}/checkout", data={"_csrf_token": token})
         self.assertEqual(response.status_code, 302)
         order = hunter.SubscriptionOrder.query.one()
         self.assertEqual(order.status, "PENDING")
@@ -1484,10 +1491,11 @@ class AccessControlTests(unittest.TestCase):
         self.company_a.email = "financeiro@empresa-a.test"
         hunter.db.session.commit()
         self.login_as(self.admin_a)
-        self.client.get("/planos")
+        page = self.client.get("/planos")
+        token = self.csrf_from(page)
         plan = hunter.PricingPlan.query.filter_by(code="avancado").one()
         with patch("main.asaas_request", return_value={"id": "checkout_paid_123"}):
-            self.client.post(f"/planos/{plan.id}/checkout")
+            self.client.post(f"/planos/{plan.id}/checkout", data={"_csrf_token": token})
         order = hunter.SubscriptionOrder.query.one()
         previous_token = os.environ.get("ASAAS_WEBHOOK_TOKEN")
         os.environ["ASAAS_WEBHOOK_TOKEN"] = "webhook-test-secret"
@@ -1556,7 +1564,10 @@ class AccessControlTests(unittest.TestCase):
         ))
         hunter.db.session.commit()
         self.login_as(self.admin_a)
+        page = self.client.get("/campanhas")
+        token = self.csrf_from(page)
         response = self.client.post("/campanhas", data={
+            "_csrf_token": token,
             "name": "Campanha extra",
             "segment": "Serviços locais",
             "offer": "Agendamento",
@@ -1593,8 +1604,8 @@ class AccessControlTests(unittest.TestCase):
         )
         hunter.db.session.add_all([first, second])
         hunter.db.session.commit()
-        self.assertTrue(hunter.route_one_lead(first))
-        self.assertFalse(hunter.route_one_lead(second))
+        self.assertTrue(hunter.distribute_one_lead(first))
+        self.assertFalse(hunter.distribute_one_lead(second))
         self.assertEqual(first.company_id, self.company_a.id)
         self.assertIsNone(second.company_id)
 
