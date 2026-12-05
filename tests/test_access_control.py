@@ -1268,7 +1268,7 @@ class AccessControlTests(unittest.TestCase):
         self.login_as(self.master)
         response = self.client.get("/api/cnpj/11111111111111")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("CNPJ inválido".encode("utf-8"), response.data)
+        self.assertIn("CNPJ inválido", response.get_json()["error"])
 
     def test_contract_model_creates_secure_share_link_and_two_party_signatures(self):
         self.login_as(self.admin_a)
@@ -1288,7 +1288,7 @@ class AccessControlTests(unittest.TestCase):
             "amount": "0",
             "contract_body": "Contrato de teste com cláusulas e objeto definidos.",
         })
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         contract = hunter.Contract.query.one()
         self.assertEqual(contract.company_id, self.company_a.id)
         self.assertEqual(contract.status, "Link gerado")
@@ -1371,7 +1371,7 @@ class AccessControlTests(unittest.TestCase):
             "cnae_fiscal_descricao": "Serviços de tecnologia",
         }
         with patch(
-            "hunter.urllib.request.urlopen",
+            "main.urllib.request.urlopen",
             return_value=io.BytesIO(__import__("json").dumps(payload).encode("utf-8")),
         ):
             response = self.client.get("/api/cnpj/12ABC34501DE35")
