@@ -1531,6 +1531,8 @@ class AccessControlTests(unittest.TestCase):
 
 
     def test_basic_plan_enforces_company_user_limit(self):
+        self.company_a.plan_name = "Básico"
+        hunter.db.session.commit()
         self.login_as(self.admin_a)
         self.client.get("/planos")
         response = self.client.post("/usuarios/novo", data={
