@@ -1450,6 +1450,7 @@ class AccessControlTests(unittest.TestCase):
         hunter.db.session.commit()
         page = self.client.get(f"/campanha/{campaign.id}/interesse")
         self.assertEqual(page.status_code, 200)
+        self.assertNotIn("Modalidade *", page.get_data(as_text=True))
         token = self.csrf_from(page)
         response = self.client.post(
             f"/campanha/{campaign.id}/interesse",
@@ -1468,6 +1469,42 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(lead.vertical, "Varejo")
         self.assertTrue(lead.consent_contact)
         self.assertFalse(lead.consent_share)
+
+
+    def test_finance_campaign_uses_dedicated_financing_fields(self):
+        campaign = hunter.Campaign(
+            name="Revisão de financiamento", segment="Redução de juros",
+            offer="Juros e financiamentos", status="Ativa",
+        )
+        hunter.db.session.add(campaign)
+        hunter.db.session.commit()
+        page = self.client.get("/campanha/{}/interesse".format(campaign.id))
+        body = page.get_data(as_text=True)
+        self.assertIn("Modalidade *", body)
+        self.assertIn("Banco ou financeira", body)
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/campanha/{}/interesse".format(campaign.id),
+            data={
+                "_csrf_token": token,
+                "name": "Cliente Financiamento",
+                "phone": "11955554444",
+                "finance_modality": "Veículo",
+                "financial_institution": "Banco Exemplo",
+                "contract_type": "Financiamento",
+                "installment_value": "850,00",
+                "outstanding_balance": "25000,00",
+                "need": "Quero revisar os juros",
+                "consent_contact": "yes",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        lead = hunter.Lead.query.filter_by(phone="11955554444").one()
+        self.assertEqual(lead.modality, "Veículo")
+        self.assertEqual(lead.vertical, "Redução de juros")
+        qualification = json.loads(lead.qualification_data)
+        self.assertEqual(qualification["instituicao_financeira"], "Banco Exemplo")
+        self.assertEqual(qualification["valor_parcela"], "850,00")
 
     def test_company_admin_can_create_campaign_for_own_company(self):
         self.login_as(self.admin_a)
