@@ -6014,7 +6014,7 @@ def create_contract_v2():
         contract = Contract(
             company_id=tenant_id,
             title=title,
-            status="Enviado",
+            status="Link gerado",
             amount=amount,
             start_date=start_date,
             end_date=end_date,
