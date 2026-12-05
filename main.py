@@ -3757,14 +3757,20 @@ def users():
         if can_toggle:
             action_label = "Desativar" if item.active else "Reativar"
             action_html = """
-            <form method="post" action="{url}">
-              {csrf}
-              <button class="btn btn-light" type="submit">{label}</button>
-            </form>
+            <div class="user-actions">
+              <form method="post" action="{url}">
+                {csrf}
+                <button class="btn btn-light" type="submit">{label}</button>
+              </form>
+              <a href="{edit_url}">Editar</a> ·
+              <a href="{password_url}">Redefinir senha</a>
+            </div>
             """.format(
                 url=url_for("toggle_user", user_id=item.id),
                 csrf=csrf_field(),
-                label=action_label
+                label=action_label,
+                edit_url=url_for("edit_team_user", user_id=item.id),
+                password_url=url_for("reset_team_user_password", user_id=item.id)
             )
 
         rows += """
@@ -3779,7 +3785,7 @@ def users():
             name=html.escape(item.name),
             email=html.escape(item.email),
             role=html.escape(item.role),
-            active="Ativo" if item.active else "Bloqueado",
+            active="Ativo" if item.active else "Desativado",
             action=action_html
         )
 
