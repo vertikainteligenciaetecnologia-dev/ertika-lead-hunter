@@ -5767,7 +5767,7 @@ def contract_access_or_404(contract_id):
 
 @app.route("/api/cnpj/<cnpj>")
 @login_required
-@roles_required(ROLE_MASTER)
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
 def lookup_company_cnpj(cnpj):
     digits = cnpj_digits(cnpj)
     if not valid_cnpj(digits):
@@ -6089,6 +6089,25 @@ def create_contract_v2():
         for key, value in CONTRACT_TEMPLATES.items()
     )
     content = """
+    <script>
+    async function lookupContractClientCnpj() {
+      const value = document.getElementById("contract-client-cnpj").value;
+      const feedback = document.getElementById("contract-cnpj-feedback");
+      feedback.textContent = "Consultando CNPJ...";
+      try {
+        const response = await fetch("/api/cnpj/" + encodeURIComponent(value), {credentials:"same-origin"});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Não foi possível consultar.");
+        document.getElementById("contract-client-name").value = data.name || "";
+        document.getElementById("contract-client-address").value = data.address || "";
+        document.getElementById("contract-client-email").value = data.email || "";
+        document.getElementById("contract-client-phone").value = data.phone || "";
+        feedback.textContent = "Dados retornados por " + data.source + ". Confira antes de usar no contrato.";
+      } catch (error) {
+        feedback.textContent = error.message;
+      }
+    }
+    </script>
     <div class="panel">
       <p>Os modelos são minutas editáveis. Campos entre colchetes precisam ser preenchidos. Não foram presumidos CNPJ, valores, comissões, multas, foro ou exclusividade.</p>
       <form method="post">
@@ -6097,10 +6116,12 @@ def create_contract_v2():
         <label>Tipo de contrato *</label><select name="template_type">{template_options}</select>
         <label>Título do contrato *</label><input name="title" maxlength="180" required>
         <h3>Empresa contratante / cliente</h3>
-        <label>Razão social ou nome *</label><input name="client_name" maxlength="180" required>
-        <label>CNPJ/CPF</label><input name="client_document" maxlength="30">
-        <label>Endereço</label><input name="client_address" maxlength="300">
-        <div class="grid"><div><label>E-mail para envio</label><input type="email" name="client_email"></div><div><label>Telefone / WhatsApp</label><input name="client_phone" maxlength="40"></div></div>
+        <label>Razão social ou nome *</label><input id="contract-client-name" name="client_name" maxlength="180" required>
+        <label>CNPJ/CPF</label>
+        <div class="grid"><div><input id="contract-client-cnpj" name="client_document" maxlength="30" placeholder="CNPJ com 14 posições"></div><div><button class="btn btn-light" type="button" onclick="lookupContractClientCnpj()">Consultar CNPJ</button></div></div>
+        <div id="contract-cnpj-feedback" class="muted" aria-live="polite"></div>
+        <label>Endereço</label><input id="contract-client-address" name="client_address" maxlength="300">
+        <div class="grid"><div><label>E-mail para envio</label><input id="contract-client-email" type="email" name="client_email"></div><div><label>Telefone / WhatsApp</label><input id="contract-client-phone" name="client_phone" maxlength="40"></div></div>
         <h3>Contratada — Vértika</h3>
         <label>Nome empresarial / marca *</label><input name="provider_name" value="Vértika Inteligência & Tecnologia" maxlength="180">
         <label>CNPJ/CPF (preencher com a pessoa jurídica signatária)</label><input name="provider_document" maxlength="30">
