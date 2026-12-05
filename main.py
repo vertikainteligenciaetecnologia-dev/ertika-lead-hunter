@@ -6621,9 +6621,9 @@ def plan_lead_prices(plan):
 def company_active_plan(company):
     if not company:
         return None
-    return PricingPlan.query.filter(
-        db.func.lower(PricingPlan.name) == (company.plan_name or "").lower(),
-        PricingPlan.active.is_(True)
+    return PricingPlan.query.filter_by(
+        name=company.plan_name,
+        active=True
     ).first()
 
 
