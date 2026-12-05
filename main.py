@@ -5825,11 +5825,18 @@ def lookup_company_cnpj(cnpj):
     ]
     address = ", ".join(part for part in address_parts if part)
     activity = data.get("cnae_fiscal_descricao") or ""
+    status_labels = {
+        1: "NULA", 2: "ATIVA", 3: "SUSPENSA", 4: "INAPTA", 8: "BAIXADA"
+    }
+    registration_status = (
+        data.get("descricao_situacao_cadastral")
+        or status_labels.get(data.get("situacao_cadastral"), "")
+    )
     return jsonify({
         "cnpj": digits,
         "name": clean_text(data.get("razao_social"), 180),
         "trade_name": clean_text(data.get("nome_fantasia"), 180),
-        "registration_status": clean_text(data.get("descricao_situacao_cadastral"), 80),
+        "registration_status": clean_text(registration_status, 80),
         "address": address[:300],
         "phone": clean_text(data.get("ddd_telefone_1"), 40),
         "email": clean_text(data.get("email"), 180),
