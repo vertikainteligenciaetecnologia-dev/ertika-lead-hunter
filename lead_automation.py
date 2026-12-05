@@ -89,6 +89,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                 return redirect(url_for("master_lead_automation"))
             region = city + " - " + state
             query = clean_text(request.form.get("search_terms"), 250)
+            is_consumer_finance = category.lower() in ("redução de juros", "reducao de juros")
             search_text = query or (category + " em " + region)
             campaign = Campaign(
                 company_id=None,
@@ -106,15 +107,16 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                     "valid_count": 0,
                     "duplicate_count": 0,
                     "search_query": search_text,
-                    "source": "Google Places API",
+                    "source": "Formulário público com consentimento" if is_consumer_finance else "Google Places API",
                 }, ensure_ascii=False),
                 region=region,
-                status="Em andamento",
+                status="Aguardando captação autorizada" if is_consumer_finance else "Em andamento",
                 qualification_questions=json.dumps({
                     "kind": "VH_AUTO_CAPTURE",
                     "next_page_token": None,
                     "pages": 0,
                     "last_error": None,
+                    "requires_opt_in": is_consumer_finance,
                 }, ensure_ascii=False),
                 created_by=actor.id,
                 created_at=utc_now(),
@@ -156,6 +158,53 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
             count = int(profile.get("captured_count", 0))
             target = int(profile.get("target_count", 0))
             pct = min(100, int(count * 100 / target)) if target else 0
+            pages_done = int(state_data.get("pages", 0))
+            requires_opt_in = bool(state_data.get("requires_opt_in"))
+            can_run = count < target and not requires_opt_in and (pages_done == 0 or bool(state_data.get("next_page_token")))
+            if requires_opt_in:
+                action_html = (
+                    "<p class='flash warning'>Este nicho exige captação de pessoas interessadas por formulário ou campanha com consentimento. "
+                    "O Hunter não vai extrair dados pessoais de terceiros.</p>"
+                    "<p><a class='btn btn-light' href='/campanha/" + str(selected.id) + "/interesse'>Abrir formulário público de interesse</a></p>"
+                )
+            else:
+                action_html = """
+                <form method="post" action="{run_url}" style="margin-top:12px">
+                  {csrf}
+                  <button class="btn btn-primary" type="submit" {disabled}>{button}</button>
+                </form>
+                """.format(
+                    run_url=url_for("run_master_lead_automation", campaign_id=selected.id),
+                    csrf=__import__("main").csrf_field(),
+                    disabled="" if can_run else "disabled",
+                    button="Buscar próxima leva de leads" if can_run else ("Meta atingida" if count >= target else "Fonte esgotada")
+                )
+            lead_rows = ""
+            for captured_lead in Lead.query.filter_by(campaign_id=selected.id).order_by(Lead.created_at.desc()).all():
+                extra = {}
+                try:
+                    extra = json.loads(captured_lead.qualification_data or "{}")
+                except (ValueError, TypeError):
+                    pass
+                website = clean_text(extra.get("website"), 500)
+                website_html = (
+                    '<a href="' + html.escape(website, quote=True) + '" target="_blank" rel="noopener">Site</a>'
+                    if website.startswith(("https://", "http://")) else "—"
+                )
+                lead_rows += "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+                    html.escape(captured_lead.name),
+                    html.escape(captured_lead.phone or "—"),
+                    html.escape(extra.get("address") or "—"),
+                    website_html,
+                    html.escape(captured_lead.status or "Novo")
+                )
+            leads_panel = """
+            <div class="panel table-wrap">
+              <h3>Leads deste funil</h3>
+              <table><thead><tr><th>Empresa</th><th>Telefone</th><th>Endereço</th><th>Site</th><th>Status</th></tr></thead>
+              <tbody>{rows}</tbody></table>
+            </div>
+            """.format(rows=lead_rows or "<tr><td colspan='5'>Nenhum lead captado neste funil ainda.</td></tr>")
             detail = """
             <div class="panel">
               <h3>{name}</h3>
@@ -164,25 +213,20 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
               <div style="height:10px;background:#e8edf4;border-radius:10px;overflow:hidden">
                 <div style="height:10px;width:{pct}%;background:#17865b"></div>
               </div>
-              <p class="muted">Fonte: Google Places API · Páginas consultadas: {pages}</p>
+              <p class="muted">Fonte: {source} · Páginas consultadas: {pages}</p>
               {error}
-              <form method="post" action="{run_url}" style="margin-top:12px">
-                {csrf}
-                <button class="btn btn-primary" type="submit" {disabled}>{button}</button>
-              </form>
-              <p class="muted">Os registros são dados empresariais públicos. A captação não registra consentimento para marketing nem autoriza disparos automáticos.</p>
+              {action}
+              <p class="muted">Dados empresariais públicos não significam consentimento para marketing. Verifique a base legal antes de qualquer abordagem e não use disparos indiscriminados.</p>
             </div>
             """.format(
                 name=html.escape(selected.name), category=html.escape(str(profile.get("category", ""))),
                 region=html.escape(selected.region or ""), count=count, target=target,
                 dupes=int(profile.get("duplicate_count", 0)), pct=pct,
-                pages=int(state_data.get("pages", 0)),
+                source=html.escape(str(profile.get("source", "Fonte não definida"))),
+                pages=pages_done,
                 error=("<p class='flash warning'>" + html.escape(str(state_data.get("last_error"))) + "</p>") if state_data.get("last_error") else "",
-                run_url=url_for("run_master_lead_automation", campaign_id=selected.id),
-                csrf=__import__("main").csrf_field(),
-                disabled="disabled" if count >= target else "",
-                button="Meta atingida" if count >= target else "Buscar próxima leva de leads"
-            )
+                action=action_html
+            ) + leads_panel
 
         cards = ""
         for item, profile, state_data in captures:
@@ -232,9 +276,9 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
           s.addEventListener('change',sync);sync();
         })();
         </script>
-        """.format(
-            csrf=__import__("main").csrf_field(),
-            options="".join('<option value="{0}">{0}</option>'.format(html.escape(x, quote=True)) for x in categories)
+        """.replace("{csrf}", __import__("main").csrf_field()).replace(
+            "{options}",
+            "".join('<option value="{0}">{0}</option>'.format(html.escape(x, quote=True)) for x in categories)
         )
         content = form + detail + "<h3>Funis de captação existentes</h3>" + (cards or "<p class='muted'>Nenhuma captação criada ainda.</p>")
         return page("Captação automática", content, actor)
