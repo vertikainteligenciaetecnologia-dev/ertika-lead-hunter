@@ -525,16 +525,35 @@ def register_team_operations(
                 ("<span style='color:#138a52;font-weight:700'>Online</span>" if u.last_seen and (now-u.last_seen).total_seconds()<=180 else "Offline"),
                 u.last_seen.strftime("%d/%m/%Y %H:%M") if u.last_seen else "Nunca acessou"
             ) for u in staff)
+            stages = ("Novo", "Em contato", "Qualificado", "Proposta", "Convertido", "Perdido")
+            funnel = "".join(
+                "<a class='btn btn-light' style='display:inline-flex;gap:8px;margin:4px' href='{}'>{}: {}</a>".format(
+                    url_for("leads", status=stage), stage,
+                    Lead.query.filter_by(company_id=actor.company_id, status=stage).count()
+                ) for stage in stages
+            )
             extra = """
-            <div class="panel"><h3>Equipe em tempo real</h3><p>Presença atualizada durante a navegação dos colaboradores.</p>
-            <div class="table-wrap"><table><thead><tr><th>Colaborador</th><th>Status</th><th>Visto por último</th></tr></thead><tbody>{}</tbody></table></div>
-            <p><a class="btn btn-light" href="{}">Gerenciar equipe e ponto</a> <a class="btn btn-light" href="{}">Vendas da equipe</a> <a class="btn btn-light" href="{}">Cobranças dos clientes</a></p></div>
-            """.format(rows or "<tr><td colspan='3'>Nenhum colaborador cadastrado.</td></tr>",url_for("users"),url_for("team_sales"),url_for("customer_charges"))
+            <div class="panel"><h3>Equipe em tempo real</h3><p>Presença atualizada automaticamente durante a navegação dos colaboradores.</p>
+            <div class="table-wrap"><table><thead><tr><th>Colaborador</th><th>Status</th><th>Visto por último</th></tr></thead><tbody id="team-presence-body">{}</tbody></table></div>
+            <p><a class="btn btn-light" href="{}">Gerenciar equipe</a> <a class="btn btn-light" href="{}">Controle de ponto</a> <a class="btn btn-light" href="{}">Vendas da equipe</a> <a class="btn btn-light" href="{}">Cobranças dos clientes</a></p></div>
+            <div class="panel"><h3>Funil comercial da empresa</h3><p>Selecione uma etapa para abrir os leads correspondentes.</p>{}</div>
+            <script>
+            (function(){async function refreshTeam(){try{const r=await fetch("{}");if(!r.ok)return;const data=await r.json();const body=document.getElementById("team-presence-body");if(!body)return;body.replaceChildren();for(const person of data.team||[]){const tr=document.createElement("tr");for(const value of [person.name,person.online?"Online":"Offline",person.last_seen||"Nunca acessou"]){const td=document.createElement("td");td.textContent=value;tr.appendChild(td);}body.appendChild(tr);}}catch(e){}}refreshTeam();setInterval(refreshTeam,20000);})();
+            </script>
+            """.format(rows or "<tr><td colspan='3'>Nenhum colaborador cadastrado.</td></tr>",url_for("users"),url_for("team_attendance"),url_for("team_sales"),url_for("customer_charges"),funnel,url_for("team_presence_api"))
         else:
+            stages = ("Novo", "Em contato", "Qualificado", "Proposta", "Convertido", "Perdido")
+            funnel = "".join(
+                "<a class='btn btn-light' style='display:inline-flex;gap:8px;margin:4px' href='{}'>{}: {}</a>".format(
+                    url_for("leads", status=stage), stage,
+                    Lead.query.filter_by(company_id=actor.company_id, assigned_user_id=actor.id, status=stage).count()
+                ) for stage in stages
+            )
             extra = """
             <div class="panel"><h3>Meu CRM de atendimento</h3><p>Assuma novas oportunidades, registre o ponto e acompanhe seu trabalho.</p>
             <a class="btn btn-primary" href="{}">Leads disponíveis</a> <a class="btn btn-light" href="{}">Meu ponto</a></div>
-            """.format(url_for("available_leads"),url_for("collaborator_time_clock"))
+            <div class="panel"><h3>Meu funil de vendas</h3><p>Clique em uma etapa para abrir seus leads.</p>{}</div>
+            """.format(url_for("available_leads"),url_for("collaborator_time_clock"),funnel)
         return html.replace("</main>", extra + "</main>", 1)
     app.view_functions["dashboard"] = dashboard_with_team_data
 
