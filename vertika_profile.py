@@ -50,8 +50,9 @@ def register_vertika_profile(app, db, current_user, roles_required,
             if len(digits) != 14:
                 flash("Informe um CNPJ válido com 14 números.", "warning")
                 return redirect(url_for("master_vertika_profile"))
-            if not values["phone"]:
-                flash("Informe o telefone comercial para a Central de Ajuda.", "warning")
+            phone_digits = re.sub(r"\D", "", values["phone"])
+            if len(phone_digits) not in (10, 11, 12, 13):
+                flash("Informe um telefone comercial com DDD e número válido.", "warning")
                 return redirect(url_for("master_vertika_profile"))
             if not values["legal_name"]:
                 flash("Informe a razão social/titular exatamente como consta no CNPJ.", "warning")
