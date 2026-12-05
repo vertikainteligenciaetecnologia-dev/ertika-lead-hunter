@@ -7022,6 +7022,12 @@ register_intent_capture(
     audit, csrf_field, distribute_one_lead
 )
 
+from meta_lead_ads import register_meta_lead_ads
+register_meta_lead_ads(
+    app, db, Campaign, Lead, clean_text, normalize_phone, normalize_email,
+    utc_now, audit, current_user, roles_required, ROLE_MASTER, page, csrf_field
+)
+
 
 def initialize_database():
     with app.app_context():
