@@ -170,11 +170,11 @@ class AccessControlTests(unittest.TestCase):
             for _label, endpoint in hunter.navigation_items(user):
                 self.assertIn(endpoint, hunter.app.view_functions)
 
-    def test_master_can_open_google_places_capture_console(self):
+    def test_master_can_open_osm_capture_console(self):
         self.login_as(self.master)
         response = self.client.get("/captacao-inteligente")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Google Places".encode("utf-8"), response.data)
+        self.assertIn("OpenStreetMap".encode("utf-8"), response.data)
 
 
     def test_automatic_capture_separates_finance_and_other_niches(self):
@@ -214,7 +214,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         retail_campaign = hunter.Campaign.query.filter_by(segment="Varejo").one()
         self.assertEqual(retail_campaign.offer, "Prospecção empresarial")
-        self.assertIn("Google Places API", retail_campaign.target_profile)
+        self.assertIn("OpenStreetMap", retail_campaign.target_profile)
         detail_page = self.client.get(
             "/master/captacao-automatica?campaign_id={}".format(retail_campaign.id)
         )
@@ -223,12 +223,12 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(public_page.status_code, 200)
         self.assertIn("Produto, serviço ou necessidade de interesse", public_page.get_data(as_text=True))
 
-    def test_admin_cannot_open_google_places_capture_console(self):
+    def test_admin_cannot_open_osm_capture_console(self):
         self.login_as(self.admin_a)
         response = self.client.get("/captacao-inteligente")
         self.assertEqual(response.status_code, 403)
 
-    def test_collaborator_cannot_open_google_places_capture_console(self):
+    def test_collaborator_cannot_open_osm_capture_console(self):
         self.login_as(self.collab_a)
         response = self.client.get("/captacao-inteligente")
         self.assertEqual(response.status_code, 403)
