@@ -7062,7 +7062,8 @@ register_intent_capture(
 from meta_lead_ads import register_meta_lead_ads
 register_meta_lead_ads(
     app, db, Campaign, Lead, clean_text, normalize_phone, normalize_email,
-    utc_now, audit, current_user, roles_required, ROLE_MASTER, page, csrf_field
+    utc_now, audit, current_user, roles_required, ROLE_MASTER, page, csrf_field,
+    distribute_one_lead
 )
 
 from vertika_profile import register_vertika_profile
