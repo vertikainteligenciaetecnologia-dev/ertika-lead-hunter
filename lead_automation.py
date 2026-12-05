@@ -1,0 +1,345 @@
+"""Captação automática por nicho para o Vértika Lead Hunter.
+
+Usa a API oficial Google Places Text Search (New) para descobrir empresas
+com dados empresariais públicos. Não presume consentimento para contato.
+Cada solicitação vira uma Campaign independente, funcionando como funil.
+"""
+import json
+import os
+import urllib.error
+import urllib.request
+from datetime import datetime
+
+
+def register_lead_automation(app, db, Campaign, Lead, current_user, page,
+                             roles_required, ROLE_MASTER, clean_text,
+                             normalize_phone, utc_now, audit):
+    import html
+    from flask import request, redirect, url_for, flash, abort
+
+    categories = [
+        "Salão de beleza", "Restaurante", "Bar", "Clínica", "Academia",
+        "Pet shop", "Oficina mecânica", "Loja", "Imobiliária",
+        "Serviços profissionais", "Redução de juros", "Outro"
+    ]
+
+    def read_state(campaign):
+        try:
+            data = json.loads(campaign.qualification_questions or "{}")
+            return data if isinstance(data, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    def places_search(query, page_token=None):
+        api_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+        if not api_key:
+            raise RuntimeError(
+                "A integração ainda não está configurada. O Master precisa "
+                "configurar GOOGLE_MAPS_API_KEY no ambiente do Render."
+            )
+        payload = {"textQuery": query, "pageSize": 20, "languageCode": "pt-BR"}
+        if page_token:
+            payload["pageToken"] = page_token
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            "https://places.googleapis.com/v1/places:searchText",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": api_key,
+                "X-Goog-FieldMask": (
+                    "places.id,places.displayName,places.formattedAddress,"
+                    "places.nationalPhoneNumber,places.internationalPhoneNumber,"
+                    "places.websiteUri,places.primaryTypeDisplayName,nextPageToken"
+                ),
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            app.logger.warning("Google Places respondeu HTTP %s: %s", exc.code, detail)
+            raise RuntimeError(
+                "A fonte Google Places recusou a pesquisa. Verifique a chave, "
+                "a ativação da Places API e o faturamento do projeto."
+            ) from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            app.logger.exception("Falha de comunicação com Google Places.")
+            raise RuntimeError("Não foi possível conectar à fonte de pesquisa.") from exc
+
+    @app.route("/master/captacao-automatica", methods=["GET", "POST"])
+    @roles_required(ROLE_MASTER)
+    def master_lead_automation():
+        actor = current_user()
+        if request.method == "POST":
+            category = clean_text(request.form.get("category"), 120)
+            if category == "Outro":
+                category = clean_text(request.form.get("custom_category"), 120)
+            city = clean_text(request.form.get("city"), 120)
+            state = clean_text(request.form.get("state"), 80)
+            target_raw = request.form.get("target_count", "50")
+            try:
+                target = int(target_raw)
+            except (ValueError, TypeError):
+                target = 0
+            if not category or not city or not state or not 1 <= target <= 500:
+                flash("Informe categoria, cidade, estado e quantidade entre 1 e 500.", "warning")
+                return redirect(url_for("master_lead_automation"))
+            region = city + " - " + state
+            query = clean_text(request.form.get("search_terms"), 250)
+            search_text = query or (category + " em " + region)
+            campaign = Campaign(
+                company_id=None,
+                name="Captação automática — " + category + " — " + region,
+                segment=category,
+                offer="Prospecção empresarial",
+                description="Funil independente criado pela Captação Automática do Master.",
+                target_profile=json.dumps({
+                    "kind": "VH_AUTO_CAPTURE",
+                    "category": category,
+                    "city": city,
+                    "state": state,
+                    "target_count": target,
+                    "captured_count": 0,
+                    "valid_count": 0,
+                    "duplicate_count": 0,
+                    "search_query": search_text,
+                    "source": "Google Places API",
+                }, ensure_ascii=False),
+                region=region,
+                status="Em andamento",
+                qualification_questions=json.dumps({
+                    "kind": "VH_AUTO_CAPTURE",
+                    "next_page_token": None,
+                    "pages": 0,
+                    "last_error": None,
+                }, ensure_ascii=False),
+                created_by=actor.id,
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            db.session.add(campaign)
+            db.session.flush()
+            audit("CAPTACAO_AUTOMATICA_CRIADA",
+                  "{} — meta {} — {}".format(category, target, region),
+                  company_id=None, user_id=actor.id)
+            db.session.commit()
+            return redirect(url_for("master_lead_automation", campaign_id=campaign.id))
+
+        selected_id = request.args.get("campaign_id", type=int)
+        selected = db.session.get(Campaign, selected_id) if selected_id else None
+        if selected and not (read_state(selected).get("kind") == "VH_AUTO_CAPTURE"):
+            abort(404)
+
+        rows = Campaign.query.order_by(Campaign.created_at.desc()).limit(200).all()
+        captures = []
+        for item in rows:
+            profile = {}
+            try:
+                profile = json.loads(item.target_profile or "{}")
+            except (ValueError, TypeError):
+                pass
+            if profile.get("kind") == "VH_AUTO_CAPTURE":
+                state_data = read_state(item)
+                captures.append((item, profile, state_data))
+
+        detail = ""
+        if selected:
+            profile = {}
+            try:
+                profile = json.loads(selected.target_profile or "{}")
+            except (ValueError, TypeError):
+                pass
+            state_data = read_state(selected)
+            count = int(profile.get("captured_count", 0))
+            target = int(profile.get("target_count", 0))
+            pct = min(100, int(count * 100 / target)) if target else 0
+            detail = """
+            <div class="panel">
+              <h3>{name}</h3>
+              <p><b>Categoria:</b> {category} · <b>Região:</b> {region}</p>
+              <p><b>Encontrados:</b> {count} de {target} · <b>Duplicados:</b> {dupes}</p>
+              <div style="height:10px;background:#e8edf4;border-radius:10px;overflow:hidden">
+                <div style="height:10px;width:{pct}%;background:#17865b"></div>
+              </div>
+              <p class="muted">Fonte: Google Places API · Páginas consultadas: {pages}</p>
+              {error}
+              <form method="post" action="{run_url}" style="margin-top:12px">
+                {csrf}
+                <button class="btn btn-primary" type="submit" {disabled}>{button}</button>
+              </form>
+              <p class="muted">Os registros são dados empresariais públicos. A captação não registra consentimento para marketing nem autoriza disparos automáticos.</p>
+            </div>
+            """.format(
+                name=html.escape(selected.name), category=html.escape(str(profile.get("category", ""))),
+                region=html.escape(selected.region or ""), count=count, target=target,
+                dupes=int(profile.get("duplicate_count", 0)), pct=pct,
+                pages=int(state_data.get("pages", 0)),
+                error=("<p class='flash warning'>" + html.escape(str(state_data.get("last_error"))) + "</p>") if state_data.get("last_error") else "",
+                run_url=url_for("run_master_lead_automation", campaign_id=selected.id),
+                csrf=__import__("main").csrf_field(),
+                disabled="disabled" if count >= target else "",
+                button="Meta atingida" if count >= target else "Buscar próxima leva de leads"
+            )
+
+        cards = ""
+        for item, profile, state_data in captures:
+            cards += """
+            <a class="panel" style="display:block;text-decoration:none;color:inherit" href="{href}">
+              <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                <b>{name}</b><span class="badge">{count}/{target} leads</span>
+              </div>
+              <p class="muted">{region} · {status}</p>
+            </a>
+            """.format(
+                href=url_for("master_lead_automation", campaign_id=item.id),
+                name=html.escape(item.name),
+                count=int(profile.get("captured_count", 0)),
+                target=int(profile.get("target_count", 0)),
+                region=html.escape(item.region or ""),
+                status=html.escape(item.status or "")
+            )
+        form = """
+        <div class="panel">
+          <h3>Nova captação por nicho</h3>
+          <p class="muted">Cada solicitação cria um funil próprio, separado por categoria e região.</p>
+          <form method="post">
+            {csrf}
+            <label>Categoria</label>
+            <select name="category" id="capture-category" required>
+              <option value="">Selecione o nicho</option>
+              {options}
+            </select>
+            <div id="custom-category-wrap" style="display:none">
+              <label>Outra categoria</label><input name="custom_category" maxlength="120">
+            </div>
+            <div class="grid">
+              <div><label>Cidade</label><input name="city" maxlength="120" placeholder="Ex.: São Paulo" required></div>
+              <div><label>Estado</label><input name="state" maxlength="80" placeholder="Ex.: SP" required></div>
+            </div>
+            <label>Quantidade desejada</label><input type="number" name="target_count" min="1" max="500" value="50" required>
+            <label>Termos de pesquisa (opcional)</label><input name="search_terms" maxlength="250" placeholder="Ex.: salão de beleza, cabeleireiro">
+            <button class="btn btn-primary" type="submit">Criar funil e iniciar captação</button>
+          </form>
+        </div>
+        <script>
+        (function(){
+          const s=document.getElementById('capture-category');
+          const w=document.getElementById('custom-category-wrap');
+          function sync(){w.style.display=s.value==='Outro'?'block':'none';}
+          s.addEventListener('change',sync);sync();
+        })();
+        </script>
+        """.format(
+            csrf=__import__("main").csrf_field(),
+            options="".join('<option value="{0}">{0}</option>'.format(html.escape(x, quote=True)) for x in categories)
+        )
+        content = form + detail + "<h3>Funis de captação existentes</h3>" + (cards or "<p class='muted'>Nenhuma captação criada ainda.</p>")
+        return page("Captação automática", content, actor)
+
+    @app.route("/master/captacao-automatica/<int:campaign_id>/executar", methods=["POST"])
+    @roles_required(ROLE_MASTER)
+    def run_master_lead_automation(campaign_id):
+        campaign = db.session.get(Campaign, campaign_id)
+        if not campaign:
+            abort(404)
+        profile = {}
+        state_data = read_state(campaign)
+        try:
+            profile = json.loads(campaign.target_profile or "{}")
+        except (ValueError, TypeError):
+            pass
+        if profile.get("kind") != "VH_AUTO_CAPTURE":
+            abort(404)
+        target = int(profile.get("target_count", 0))
+        captured = int(profile.get("captured_count", 0))
+        if captured >= target:
+            flash("A meta desta captação já foi atingida.", "info")
+            return redirect(url_for("master_lead_automation", campaign_id=campaign.id))
+        try:
+            result = places_search(
+                profile.get("search_query", ""),
+                state_data.get("next_page_token")
+            )
+            places = result.get("places") or []
+            created = 0
+            duplicates = 0
+            for place in places:
+                place_id = clean_text(place.get("id"), 180)
+                display = place.get("displayName") or {}
+                name = clean_text(display.get("text"), 180)
+                if not place_id or not name:
+                    continue
+                exists = Lead.query.filter_by(external_lead_id=place_id).first()
+                if exists:
+                    duplicates += 1
+                    continue
+                phone = normalize_phone(
+                    place.get("internationalPhoneNumber")
+                    or place.get("nationalPhoneNumber")
+                )
+                details = {
+                    "place_id": place_id,
+                    "address": place.get("formattedAddress"),
+                    "phone": place.get("internationalPhoneNumber") or place.get("nationalPhoneNumber"),
+                    "website": place.get("websiteUri"),
+                    "primary_type": (place.get("primaryTypeDisplayName") or {}).get("text"),
+                }
+                lead = Lead(
+                    company_id=None,
+                    name=name,
+                    email=None,
+                    phone=phone or None,
+                    city=profile.get("city"),
+                    state=profile.get("state"),
+                    modality=profile.get("category"),
+                    campaign_id=campaign.id,
+                    external_lead_id=place_id,
+                    vertical=profile.get("category"),
+                    qualification_data=json.dumps(details, ensure_ascii=False),
+                    quality_score=0,
+                    status="Novo",
+                    source="Google Places — dados empresariais públicos",
+                    notes="Prospecção B2B. Consentimento para contato não informado; verificar base legal e regras aplicáveis antes de qualquer abordagem.",
+                    consent_contact=False,
+                    consent_share=False,
+                    consent_text="Dados empresariais públicos consultados via Google Places. Nenhum consentimento presumido.",
+                    created_at=utc_now(),
+                    updated_at=utc_now(),
+                )
+                db.session.add(lead)
+                created += 1
+                if captured + created >= target:
+                    break
+            profile["captured_count"] = captured + created
+            profile["duplicate_count"] = int(profile.get("duplicate_count", 0)) + duplicates
+            profile["valid_count"] = profile["captured_count"]
+            state_data["pages"] = int(state_data.get("pages", 0)) + 1
+            state_data["next_page_token"] = result.get("nextPageToken")
+            state_data["last_error"] = None
+            campaign.target_profile = json.dumps(profile, ensure_ascii=False)
+            campaign.qualification_questions = json.dumps(state_data, ensure_ascii=False)
+            campaign.status = "Concluída" if profile["captured_count"] >= target else (
+                "Aguardando próxima busca" if state_data["next_page_token"] else "Fonte esgotada"
+            )
+            campaign.updated_at = utc_now()
+            audit("CAPTACAO_AUTOMATICA_EXECUTADA",
+                  "{} novos; {} duplicados; meta {}".format(created, duplicates, target),
+                  company_id=None, user_id=current_user().id)
+            db.session.commit()
+            if created == 0 and not state_data.get("next_page_token") and profile["captured_count"] < target:
+                flash("A fonte não retornou novos estabelecimentos nesta pesquisa. A meta pode não ser atingida.", "warning")
+            else:
+                flash("{} novos leads empresariais adicionados ao funil. Meta: {}.".format(created, target), "success")
+        except Exception as exc:
+            db.session.rollback()
+            campaign = db.session.get(Campaign, campaign_id)
+            state_data = read_state(campaign)
+            state_data["last_error"] = str(exc)
+            campaign.qualification_questions = json.dumps(state_data, ensure_ascii=False)
+            campaign.status = "Erro na fonte"
+            db.session.commit()
+            flash(str(exc), "warning")
+        return redirect(url_for("master_lead_automation", campaign_id=campaign_id))
