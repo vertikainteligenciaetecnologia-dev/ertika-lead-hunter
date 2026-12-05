@@ -164,6 +164,15 @@ class ReviewStaticChecks(unittest.TestCase):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn('@roles_required(ROLE_MASTER)\ndef create_invoice():', source)
 
+    def test_saas_contract_template_and_business_capture_are_separate(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        operations = (ROOT / "team_operations.py").read_text(encoding="utf-8")
+        self.assertIn('"lead_hunter_saas"', source)
+        self.assertIn("LICENÇA DE USO DE SOFTWARE COMO SERVIÇO", source)
+        self.assertIn('"/captura-empresarial"', operations)
+        self.assertIn("Formulário de prospecção empresarial — outros nichos", operations)
+        self.assertIn("Formulário exclusivo — juros e financiamentos", source)
+
 
 if __name__ == "__main__":
     unittest.main()
