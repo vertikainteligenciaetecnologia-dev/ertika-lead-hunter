@@ -289,9 +289,10 @@ class AccessControlTests(unittest.TestCase):
 
     def test_master_can_distribute_global_lead_to_one_company(self):
         self.login_as(self.master)
+        token = self.set_csrf()
         response = self.client.post(
             f"/leads/{self.lead_a_unassigned.id}/distribuir",
-            data={"company_id": str(self.company_b.id)},
+            data={"company_id": str(self.company_b.id), "_csrf_token": token},
         )
         self.assertEqual(response.status_code, 302)
         hunter.db.session.refresh(self.lead_a_unassigned)
@@ -300,8 +301,10 @@ class AccessControlTests(unittest.TestCase):
 
     def test_collaborator_can_claim_only_unassigned_leads_in_own_company(self):
         self.login_as(self.collab_a)
+        token = self.set_csrf()
         response = self.client.post(
             f"/leads/{self.lead_a_unassigned.id}/assumir",
+            data={"_csrf_token": token},
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 302)
@@ -310,6 +313,7 @@ class AccessControlTests(unittest.TestCase):
 
         response = self.client.post(
             f"/leads/{self.lead_b.id}/assumir",
+            data={"_csrf_token": token},
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 302)
@@ -342,11 +346,12 @@ class AccessControlTests(unittest.TestCase):
 
     def test_collaborator_time_clock_enforces_entry_before_lunch(self):
         self.login_as(self.collab_a)
-        response = self.client.post("/ponto", data={"punch_type": "INICIO_ALMOCO"})
+        token = self.set_csrf()
+        response = self.client.post("/ponto", data={"punch_type": "INICIO_ALMOCO", "_csrf_token": token})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(hunter.db.session.query(hunter.TEAM_MODELS["AttendancePunch"]).count(), 0)
 
-        response = self.client.post("/ponto", data={"punch_type": "ENTRADA"})
+        response = self.client.post("/ponto", data={"punch_type": "ENTRADA", "_csrf_token": token})
         self.assertEqual(response.status_code, 302)
         punches = hunter.TEAM_MODELS["AttendancePunch"].query.filter_by(
             user_id=self.collab_a.id
