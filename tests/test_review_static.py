@@ -16,19 +16,25 @@ class ReviewStaticChecks(unittest.TestCase):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
-    def test_login_selector_has_all_visible_roles(self):
+    def test_login_has_explicit_mobile_friendly_role_choices(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
-        match = re.search(
-            r'<select\s+name="role"[^>]*>(.*?)</select>',
-            source,
-            flags=re.DOTALL,
-        )
-        self.assertIsNotNone(match, "Seletor de perfil não encontrado na tela de login.")
-        selector = match.group(0)
-        self.assertRegex(selector, r'\bsize="4"')
+        start = source.index('<fieldset class="login-role-picker"')
+        end = source.index("</fieldset>", start) + len("</fieldset>")
+        selector = source[start:end]
+        self.assertIn('type="radio"', selector)
+        self.assertIn('name="role"', selector)
+        self.assertIn('required', selector)
         for value in ("MASTER", "COMPANY_ADMIN", "COLLABORATOR"):
             with self.subTest(role=value):
                 self.assertIn(f'value="{value}"', selector)
+
+    def test_server_rejects_missing_or_mismatched_role(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn(
+            'selected_role not in (ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)',
+            source,
+        )
+        self.assertIn('or selected_role != user.role', source)
 
 
 if __name__ == "__main__":
