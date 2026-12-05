@@ -1756,8 +1756,11 @@ def login():
                 "Verifique também o status da empresa.",
                 "error"
             )
-        elif selected_role and selected_role != user.role:
-            flash("O perfil selecionado não corresponde a este acesso.", "error")
+        elif (
+            selected_role not in (ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
+            or selected_role != user.role
+        ):
+            flash("Selecione o perfil correto para este acesso.", "error")
         else:
             session.clear()
             session["uid"] = user.id
@@ -1825,18 +1828,27 @@ def login():
             <form method="post">
               {{ csrf|safe }}
 
-              <label>Tipo de acesso</label>
-              <select name="role" required size="4"
-                      aria-label="Escolha seu tipo de acesso"
-                      style="height:auto;min-height:132px;padding:8px">
-                <option value="" disabled selected>Selecione seu perfil</option>
-                <option value="MASTER">MASTER</option>
-                <option value="COMPANY_ADMIN">Administrador da empresa</option>
-                <option value="COLLABORATOR">Colaborador</option>
-              </select>
-              <small style="display:block;margin-top:6px">
-                Toque diretamente no perfil desejado.
-              </small>
+              <fieldset class="login-role-picker"
+                        style="border:0;padding:0;margin:0 0 18px">
+                <legend style="font-weight:700;margin-bottom:9px">
+                  Tipo de acesso
+                </legend>
+                <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
+                  <input type="radio" name="role" value="MASTER" required
+                         style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
+                  <span><strong>MASTER</strong><small style="display:block;color:#718096">Acesso geral da plataforma</small></span>
+                </label>
+                <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
+                  <input type="radio" name="role" value="COMPANY_ADMIN" required
+                         style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
+                  <span><strong>Administrador da empresa</strong><small style="display:block;color:#718096">Gestão da empresa e equipe</small></span>
+                </label>
+                <label style="display:flex;align-items:center;gap:10px;padding:13px 14px;margin:8px 0;border:1px solid #dce5ef;border-radius:10px;background:#fff;cursor:pointer">
+                  <input type="radio" name="role" value="COLLABORATOR" required
+                         style="width:20px;height:20px;min-width:20px;margin:0;accent-color:#1677d2">
+                  <span><strong>Colaborador</strong><small style="display:block;color:#718096">Acesso aos leads autorizados</small></span>
+                </label>
+              </fieldset>
 
               <label>E-mail</label>
               <input type="email" name="email" autocomplete="username"
