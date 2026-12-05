@@ -336,11 +336,10 @@ class AccessControlTests(unittest.TestCase):
 
         response = self.client.post("/ponto", data={"punch_type": "ENTRADA"})
         self.assertEqual(response.status_code, 302)
-        punches = hunter.db.session.execute(
-            hunter.db.text("SELECT punch_type FROM attendance_punches WHERE user_id = :uid"),
-            {"uid": self.collab_a.id},
-        ).fetchall()
-        self.assertEqual([row[0] for row in punches], ["ENTRADA"])
+        punches = hunter.TEAM_MODELS["AttendancePunch"].query.filter_by(
+            user_id=self.collab_a.id
+        ).all()
+        self.assertEqual([item.punch_type for item in punches], ["ENTRADA"])
 
     def test_unauthenticated_user_is_redirected_to_login(self):
         response = self.client.get("/leads")
