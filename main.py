@@ -7105,7 +7105,7 @@ def pricing_plans():
                 + csrf_field()
                 + '<label>Forma de pagamento</label><select name="payment_method" required>'
                 + '<option value="PIX">PIX</option><option value="CREDIT_CARD">Cartão de crédito</option>'
-                + '<option value="DEBIT_CARD">Cartão de débito</option><option value="BOLETO">Boleto</option></select>'
+                + '<option value="DEBIT_CARD">Cartão de débito (conforme opções do Asaas)</option><option value="BOLETO">Boleto</option></select>'
                 + '<button class="btn btn-primary" type="submit">Escolher este plano</button></form>'
                 if actor.role == ROLE_ADMIN and company else
                 '<span class="muted">A contratação é gerenciada pelo administrador da empresa.</span>'
@@ -7297,7 +7297,7 @@ def start_plan_checkout(plan_id):
     if not company.email or not company.document or not valid_cnpj(company.document):
         flash("Complete o CNPJ válido e o e-mail da empresa no cadastro antes de contratar online.", "warning")
         return redirect(url_for("pricing_plans"))
-    if company.plan_name and company.plan_name.lower() == plan.name.lower():
+    if (company.plan_name or "").lower() == (plan.name or "").lower():
         flash("Esta empresa já está neste plano.", "info")
         return redirect(url_for("pricing_plans"))
     selected_method = clean_text(request.form.get("payment_method"), 24).upper()
