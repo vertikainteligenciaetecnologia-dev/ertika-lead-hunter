@@ -652,14 +652,47 @@ def register_team_operations(
         return redirect(url_for("dashboard") + "#funil-empresa")
 
     def add_team_navigation(user):
-        items = navigation_items_original(user)
+        # Menus organizados por fluxo de trabalho; a Central de Ajuda é sempre o último item.
+        base = navigation_items_original(user)
+        help_item = next((item for item in base if item[1] == "help_center"), ("Central de Ajuda", "help_center"))
         if user.role == ROLE_COLLABORATOR:
-            items += [("Minha carteira de leads", "collaborator_my_leads"), ("Meu funil", "collaborator_funnel"), ("Leads disponíveis", "available_leads"), ("Meu ponto", "collaborator_time_clock")]
-        elif user.role == ROLE_ADMIN:
-            items += [("Distribuir leads", "company_distribute_leads"), ("Funil da empresa", "company_funnel"), ("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales"), ("Cobranças dos clientes", "customer_charges")]
-        elif user.role == ROLE_MASTER:
+            ordered = [
+                ("Painel", "dashboard"),
+                ("Minha carteira de leads", "collaborator_my_leads"),
+                ("Leads disponíveis", "available_leads"),
+                ("Meu funil de vendas", "collaborator_funnel"),
+                ("Agenda de retornos", "followup_agenda"),
+                ("Meu controle de ponto", "collaborator_time_clock"),
+                ("Calculadora", "basic_calculator"),
+                ("Calculadora de redução de juros", "interest_calculator"),
+                ("Pesquisa global", "global_search"),
+            ]
+            return ordered + [help_item]
+        if user.role == ROLE_ADMIN:
+            ordered = [
+                ("Painel", "dashboard"),
+                ("Leads", "leads"),
+                ("Distribuir leads", "company_distribute_leads"),
+                ("Funil da empresa", "company_funnel"),
+                ("Agenda de retornos", "followup_agenda"),
+                ("Equipe", "users"),
+                ("Controle de ponto", "team_attendance"),
+                ("Vendas da equipe", "team_sales"),
+                ("Cobranças dos clientes", "customer_charges"),
+                ("Campanhas", "campaigns"),
+                ("Contratos", "contracts"),
+                ("Financeiro", "finance"),
+                ("Planos da plataforma", "pricing_plans"),
+                ("Calculadora", "basic_calculator"),
+                ("Calculadora de redução de juros", "interest_calculator"),
+                ("Pesquisa global", "global_search"),
+            ]
+            return ordered + [help_item]
+        if user.role == ROLE_MASTER:
+            items = [item for item in base if item[1] != "help_center"]
             items += [("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales")]
-        return items
+            return items + [help_item]
+        return [item for item in base if item[1] != "help_center"] + [help_item]
 
     # Preserva e amplia o menu original, sem remover os itens existentes.
     navigation_items_original = navigation_items
