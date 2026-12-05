@@ -1844,6 +1844,7 @@ class AccessControlTests(unittest.TestCase):
             ).one()
             self.assertTrue(imported.consent_contact)
             self.assertTrue(imported.consent_share)
+            self.assertIn("Autorizo separadamente o compartilhamento", imported.consent_text)
             self.assertEqual(imported.company_id, self.company_a.id)
         finally:
             if old_secret is None:
