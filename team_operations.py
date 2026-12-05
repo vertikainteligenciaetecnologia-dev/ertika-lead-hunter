@@ -633,12 +633,30 @@ def register_team_operations(
         """.format(csrf_field(), __import__("html").escape(target.name,quote=True), __import__("html").escape(target.email,quote=True), role_field, company_field), actor)
 
     # Complementa a navegação sem remover as rotas existentes.
+    @app.route("/minha-carteira")
+    @login_required
+    @roles_required(ROLE_COLLABORATOR)
+    def collaborator_my_leads():
+        return redirect(url_for("leads"))
+
+    @app.route("/meu-funil")
+    @login_required
+    @roles_required(ROLE_COLLABORATOR)
+    def collaborator_funnel():
+        return redirect(url_for("dashboard") + "#meu-funil")
+
+    @app.route("/funil-da-empresa")
+    @login_required
+    @roles_required(ROLE_ADMIN)
+    def company_funnel():
+        return redirect(url_for("dashboard") + "#funil-empresa")
+
     def add_team_navigation(user):
         items = navigation_items_original(user)
         if user.role == ROLE_COLLABORATOR:
-            items += [("Leads disponíveis", "available_leads"), ("Meu ponto", "collaborator_time_clock")]
+            items += [("Minha carteira de leads", "collaborator_my_leads"), ("Meu funil", "collaborator_funnel"), ("Leads disponíveis", "available_leads"), ("Meu ponto", "collaborator_time_clock")]
         elif user.role == ROLE_ADMIN:
-            items += [("Distribuir leads", "company_distribute_leads"), ("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales"), ("Cobranças dos clientes", "customer_charges")]
+            items += [("Distribuir leads", "company_distribute_leads"), ("Funil da empresa", "company_funnel"), ("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales"), ("Cobranças dos clientes", "customer_charges")]
         elif user.role == ROLE_MASTER:
             items += [("Controle de ponto", "team_attendance"), ("Vendas da equipe", "team_sales")]
         return items
@@ -651,73 +669,114 @@ def register_team_operations(
     def dashboard_with_team_data(*args, **kwargs):
         result = original_dashboard(*args, **kwargs)
         actor = current_user()
-        if not actor:
+        if not actor or actor.role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
             return result
         html = str(result)
-        if actor.role not in (ROLE_ADMIN, ROLE_COLLABORATOR):
-            return result
+        stages = ("Novo", "Em contato", "Qualificado", "Proposta", "Convertido", "Perdido")
+        styles = """
+        <style>
+        .vh-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin:18px 0 24px}
+        .vh-card{background:linear-gradient(145deg,#17243b,#223654);border:1px solid rgba(130,160,205,.22);border-radius:16px;padding:22px;min-height:126px;box-shadow:0 8px 24px rgba(0,0,0,.12);color:#fff}
+        .vh-card .vh-label{font-size:13px;opacity:.82;margin-bottom:12px}
+        .vh-card .vh-number{font-size:34px;line-height:1.1;font-weight:800;letter-spacing:-1px}
+        .vh-card .vh-note{font-size:12px;opacity:.72;margin-top:9px}
+        .vh-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:18px 0 24px}
+        .vh-action{display:flex;flex-direction:column;gap:8px;text-decoration:none!important;border:1px solid #d8e1ef;border-radius:14px;padding:18px;background:rgba(100,130,180,.08);min-height:100px}
+        .vh-action strong{font-size:16px}.vh-action span{font-size:13px;opacity:.78}
+        .vh-section{margin-top:24px;scroll-margin-top:20px}
+        .vh-funnel{display:grid;gap:12px;margin-top:18px}
+        .vh-stage{display:grid;grid-template-columns:125px minmax(80px,1fr) 42px;gap:12px;align-items:center;text-decoration:none!important;padding:8px 10px;border-radius:10px}
+        .vh-stage:hover,.vh-action:hover{background:rgba(50,110,220,.13)}
+        .vh-track{height:15px;border-radius:20px;background:rgba(120,140,170,.22);overflow:hidden}
+        .vh-fill{height:100%;border-radius:20px;background:linear-gradient(90deg,#3978ed,#27b99a)}
+        .vh-stage b{text-align:right;font-size:15px}
+        @media(max-width:600px){.vh-card{padding:18px;min-height:108px}.vh-card .vh-number{font-size:30px}.vh-stage{grid-template-columns:95px minmax(50px,1fr) 30px;gap:7px;padding:7px 2px}}
+        </style>
+        """
         if actor.role == ROLE_ADMIN:
-            q = User.query.filter_by(company_id=actor.company_id, role=ROLE_COLLABORATOR, active=True)
-            staff = q.order_by(User.name.asc()).all()
+            staff = User.query.filter_by(company_id=actor.company_id, role=ROLE_COLLABORATOR, active=True).order_by(User.name.asc()).all()
             now = utc_now()
+            total = Lead.query.filter_by(company_id=actor.company_id).count()
+            unassigned = Lead.query.filter_by(company_id=actor.company_id, assigned_user_id=None).count()
             rows = "".join("<tr><td>{}</td><td>{}</td><td>{}</td></tr>".format(
-                __import__("html").escape(u.name),
-                ("<span style='color:#138a52;font-weight:700'>Online</span>" if u.last_seen and (now-u.last_seen).total_seconds()<=180 else "Offline"),
-                local_datetime(u.last_seen).strftime("%d/%m/%Y %H:%M") if u.last_seen else "Nunca acessou"
-            ) for u in staff)
-            stages = ("Novo", "Em contato", "Qualificado", "Proposta", "Convertido", "Perdido")
+                __import__("html").escape(person.name),
+                ("<span style='color:#138a52;font-weight:700'>Online</span>" if person.last_seen and (now-person.last_seen).total_seconds()<=180 else "Offline"),
+                local_datetime(person.last_seen).strftime("%d/%m/%Y %H:%M") if person.last_seen else "Nunca acessou"
+            ) for person in staff)
+            counts = {
+                stage: Lead.query.filter_by(company_id=actor.company_id, status=stage).count()
+                for stage in stages
+            }
             funnel = "".join(
-                "<a class='btn btn-light' style='display:inline-flex;gap:8px;margin:4px' href='{}'>{}: {}</a>".format(
+                "<a class='vh-stage' href='{}'><span>{}</span><span class='vh-track'><span class='vh-fill' style='display:block;width:{}%'></span></span><b>{}</b></a>".format(
                     url_for("leads", status=stage), stage,
-                    Lead.query.filter_by(company_id=actor.company_id, status=stage).count()
+                    round(counts[stage] * 100 / max(counts.values())) if max(counts.values()) else 0,
+                    counts[stage]
                 ) for stage in stages
             )
-            extra = """
-            <div class="panel"><h3>Equipe em tempo real</h3><p>Presença atualizada automaticamente durante a navegação dos colaboradores.</p>
-            <div class="table-wrap"><table><thead><tr><th>Colaborador</th><th>Status</th><th>Visto por último</th></tr></thead><tbody id="team-presence-body">{}</tbody></table></div>
-            <p><a class="btn btn-light" href="{}">Gerenciar equipe</a> <a class="btn btn-light" href="{}">Controle de ponto</a> <a class="btn btn-light" href="{}">Vendas da equipe</a> <a class="btn btn-light" href="{}">Cobranças dos clientes</a></p></div>
-            <div class="panel"><h3>Funil comercial da empresa</h3><p>Selecione uma etapa para abrir os leads correspondentes.</p>{}</div>
+            extra = styles + """
+            <section class="vh-overview" aria-label="Resumo da empresa">
+              <div class="vh-card"><div class="vh-label">Leads da empresa</div><div class="vh-number">{}</div><div class="vh-note">Total na carteira da empresa</div></div>
+              <div class="vh-card"><div class="vh-label">Aguardando distribuição</div><div class="vh-number">{}</div><div class="vh-note">Leads sem colaborador responsável</div></div>
+              <div class="vh-card"><div class="vh-label">Colaboradores ativos</div><div class="vh-number">{}</div><div class="vh-note">Equipe vinculada à empresa</div></div>
+              <div class="vh-card"><div class="vh-label">Convertidos</div><div class="vh-number">{}</div><div class="vh-note">Vendas registradas no funil</div></div>
+            </section>
+            <section class="vh-actions" aria-label="Ações principais">
+              <a class="vh-action" href="{}"><strong>＋ Distribuir leads</strong><span>Escolha quem vai atender cada oportunidade</span></a>
+              <a class="vh-action" href="{}"><strong>◉ Gerenciar equipe</strong><span>Consulte e administre seus colaboradores</span></a>
+              <a class="vh-action" href="{}"><strong>◷ Controle de ponto</strong><span>Veja a jornada e configure o almoço</span></a>
+              <a class="vh-action" href="{}"><strong>▤ Vendas da equipe</strong><span>Acompanhe os resultados dos colaboradores</span></a>
+            </section>
+            <section class="panel vh-section" id="funil-empresa"><h3>Funil comercial da empresa</h3><p>Selecione uma etapa para abrir os leads correspondentes.</p><div class="vh-funnel">{}</div></section>
+            <section class="panel vh-section"><h3>Equipe em tempo real</h3><p>Presença atualizada automaticamente a cada 20 segundos.</p>
+              <div class="table-wrap"><table><thead><tr><th>Colaborador</th><th>Status</th><th>Visto por último</th></tr></thead><tbody id="team-presence-body">{}</tbody></table></div>
+            </section>
             <script>
-            (function(){{async function refreshTeam(){{try{{const r=await fetch("{}");if(!r.ok)return;const data=await r.json();const body=document.getElementById("team-presence-body");if(!body)return;body.replaceChildren();for(const person of data.team||[]){{const tr=document.createElement("tr");for(const value of [person.name,person.online?"Online":"Offline",person.last_seen||"Nunca acessou"]){{const td=document.createElement("td");td.textContent=value;tr.appendChild(td);}}body.appendChild(tr);}}}}catch(e){{}}}}refreshTeam();setInterval(refreshTeam,20000);}})();
+            (function(){{async function refreshTeam(){{try{{const response=await fetch("{}");if(!response.ok)return;const data=await response.json();const body=document.getElementById("team-presence-body");if(!body)return;body.replaceChildren();for(const person of data.team||[]){{const row=document.createElement("tr");for(const value of [person.name,person.online?"Online":"Offline",person.last_seen||"Nunca acessou"]){{const cell=document.createElement("td");cell.textContent=value;row.appendChild(cell);}}body.appendChild(row);}}}}catch(error){{}}}}refreshTeam();setInterval(refreshTeam,20000);}})();
             </script>
-            """.format(rows or "<tr><td colspan='3'>Nenhum colaborador cadastrado.</td></tr>",url_for("users"),url_for("team_attendance"),url_for("team_sales"),url_for("customer_charges"),funnel,url_for("team_presence_api"))
+            """.format(total, unassigned, len(staff), counts["Convertido"],
+                url_for("company_distribute_leads"),url_for("users"),url_for("team_attendance"),url_for("team_sales"),
+                funnel,rows or "<tr><td colspan='3'>Nenhum colaborador cadastrado.</td></tr>",url_for("team_presence_api"))
         else:
-            stages = ("Novo", "Em contato", "Qualificado", "Proposta", "Convertido", "Perdido")
             counts = {
                 stage: Lead.query.filter_by(company_id=actor.company_id, assigned_user_id=actor.id, status=stage).count()
                 for stage in stages
             }
-            max_count = max(counts.values()) if any(counts.values()) else 1
-            funnel = "".join(
-                "<a href='{}' style='display:grid;grid-template-columns:110px 1fr 34px;gap:10px;align-items:center;margin:12px 0;text-decoration:none'>"
-                "<span>{}</span><span style='height:12px;background:#e8edf5;border-radius:10px;overflow:hidden'><span style='display:block;width:{}%;height:12px;background:linear-gradient(90deg,#2363eb,#22b8a7);border-radius:10px'></span></span>"
-                "<b style='text-align:right'>{}</b></a>".format(
-                    url_for("leads", status=stage), stage,
-                    round(counts[stage] * 100 / max_count) if counts[stage] else 0,
-                    counts[stage]
-                ) for stage in stages
-            )
+            total = sum(counts.values())
+            converted = counts["Convertido"]
+            open_count = total - converted - counts["Perdido"]
             mine = Lead.query.filter_by(company_id=actor.company_id, assigned_user_id=actor.id).order_by(Lead.updated_at.desc()).limit(8).all()
             mine_rows = "".join(
                 "<tr><td><a href='{}'>{}</a></td><td>{}</td><td>{}</td></tr>".format(
-                    url_for("lead_detail", lead_id=lead.id),
-                    __import__("html").escape(lead.name),
+                    url_for("lead_detail", lead_id=lead.id), __import__("html").escape(lead.name),
                     __import__("html").escape(lead.status or "Novo"),
                     local_datetime(lead.updated_at).strftime("%d/%m/%Y %H:%M") if lead.updated_at else "-"
                 ) for lead in mine
             )
-            total = sum(counts.values())
-            extra = """
-            <div class="panel"><h3>Meu CRM de atendimento</h3><p>Seus leads atribuídos, etapas e atividades ficam reunidos aqui.</p>
-            <div style="display:flex;gap:18px;flex-wrap:wrap;margin:12px 0"><div><b style="font-size:26px">{}</b><div class="muted">Leads na minha carteira</div></div><div><b style="font-size:26px">{}</b><div class="muted">Convertidos</div></div></div>
-            <a class="btn btn-primary" href="{}">Ver todos os meus leads</a> <a class="btn btn-light" href="{}">Leads disponíveis</a> <a class="btn btn-light" href="{}">Meu ponto</a></div>
-            <div class="panel"><h3>Meu funil de vendas</h3><p>Selecione uma etapa para filtrar seus próprios leads.</p>{}</div>
-            <div class="panel"><h3>Leads atualizados recentemente</h3><div class="table-wrap"><table><thead><tr><th>Lead</th><th>Etapa</th><th>Última atualização</th></tr></thead><tbody>{}</tbody></table></div></div>
-            """.format(
-                total, counts["Convertido"], url_for("leads"),
-                url_for("available_leads"), url_for("collaborator_time_clock"),
-                funnel, mine_rows or "<tr><td colspan='3'>Você ainda não tem leads atribuídos.</td></tr>"
+            maximum = max(counts.values()) if any(counts.values()) else 1
+            funnel = "".join(
+                "<a class='vh-stage' href='{}'><span>{}</span><span class='vh-track'><span class='vh-fill' style='display:block;width:{}%'></span></span><b>{}</b></a>".format(
+                    url_for("leads", status=stage), stage,
+                    round(counts[stage] * 100 / maximum) if counts[stage] else 0, counts[stage]
+                ) for stage in stages
             )
+            extra = styles + """
+            <section class="vh-overview" aria-label="Meu resumo">
+              <div class="vh-card"><div class="vh-label">Minha carteira</div><div class="vh-number">{}</div><div class="vh-note">Leads atribuídos a você</div></div>
+              <div class="vh-card"><div class="vh-label">Em andamento</div><div class="vh-number">{}</div><div class="vh-note">Oportunidades em atendimento</div></div>
+              <div class="vh-card"><div class="vh-label">Convertidos</div><div class="vh-number">{}</div><div class="vh-note">Vendas registradas</div></div>
+              <div class="vh-card"><div class="vh-label">Perdidos</div><div class="vh-number">{}</div><div class="vh-note">Oportunidades encerradas</div></div>
+            </section>
+            <section class="vh-actions" aria-label="Atalhos do colaborador">
+              <a class="vh-action" href="{}"><strong>▤ Minha carteira de leads</strong><span>Consulte e atualize seus atendimentos</span></a>
+              <a class="vh-action" href="{}"><strong>＋ Leads disponíveis</strong><span>Assuma novas oportunidades liberadas pela empresa</span></a>
+              <a class="vh-action" href="{}"><strong>◷ Meu controle de ponto</strong><span>Registre entrada, almoço e saída</span></a>
+            </section>
+            <section class="panel vh-section" id="meu-funil"><h3>Meu funil de vendas</h3><p>Clique em uma etapa para filtrar os leads da sua carteira.</p><div class="vh-funnel">{}</div></section>
+            <section class="panel vh-section" id="meus-leads"><h3>Leads atualizados recentemente</h3><div class="table-wrap"><table><thead><tr><th>Lead</th><th>Etapa</th><th>Última atualização</th></tr></thead><tbody>{}</tbody></table></div><p><a class="btn btn-primary" href="{}">Abrir minha carteira completa</a></p></section>
+            """.format(total,open_count,converted,counts["Perdido"],
+                url_for("leads"),url_for("available_leads"),url_for("collaborator_time_clock"),
+                funnel,mine_rows or "<tr><td colspan='3'>Você ainda não tem leads atribuídos.</td></tr>",url_for("leads"))
         return html.replace("</main>", extra + "</main>", 1)
     app.view_functions["dashboard"] = dashboard_with_team_data
 
