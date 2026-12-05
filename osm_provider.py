@@ -106,11 +106,6 @@ def search_osm(category, city, state="", limit=100):
         item.format(r=radius, lat=lat, lon=lon) for item in selectors
     ) + ');out center tags ' + str(max(1, min(int(limit), 100))) + ';'
     body = urllib.parse.urlencode({"data": query}).encode("utf-8")
-    req = urllib.request.Request(OVERPASS_URL, data=body, headers={
-        "User-Agent": USER_AGENT,
-        "Content-Type": "application/x-www-form-urlencoded",
-        "Accept": "application/json"
-    }, method="POST")
     data = None
     last_error = None
     for endpoint in OVERPASS_URLS:
