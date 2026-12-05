@@ -1762,23 +1762,48 @@ def login():
         ):
             flash("Selecione o perfil correto para este acesso.", "error")
         else:
+            user_id = user.id
+            company_id = user.company_id
+            must_change_password = bool(user.must_change_password)
+
+            # Persiste os dados essenciais do acesso antes da auditoria.
+            try:
+                user.last_login = utc_now()
+                user.last_seen = utc_now()
+                db.session.commit()
+            except SQLAlchemyError:
+                db.session.rollback()
+                logger.exception(
+                    "Falha ao atualizar os dados de acesso do usuário."
+                )
+                flash(
+                    "Não foi possível concluir o acesso por uma falha "
+                    "ao atualizar os dados do usuário.",
+                    "error"
+                )
+                return redirect(url_for("login"))
+
             session.clear()
-            session["uid"] = user.id
+            session["uid"] = user_id
             session.permanent = True
 
-            user.last_login = utc_now()
-            user.last_seen = utc_now()
+            # Falha de auditoria não pode desfazer um login já validado.
+            try:
+                audit(
+                    "LOGIN",
+                    "Acesso realizado.",
+                    company_id=company_id,
+                    user_id=user_id
+                )
+                db.session.commit()
+            except SQLAlchemyError:
+                db.session.rollback()
+                logger.exception(
+                    "Falha ao registrar auditoria do login; "
+                    "acesso autenticado foi mantido."
+                )
 
-            audit(
-                "LOGIN",
-                "Acesso realizado.",
-                company_id=user.company_id,
-                user_id=user.id
-            )
-
-            db.session.commit()
-
-            if user.must_change_password:
+            if must_change_password:
                 return redirect(url_for("change_password"))
 
             return redirect(url_for("dashboard"))
@@ -7087,6 +7112,15 @@ from vertika_profile import register_vertika_profile
 get_master_vertika_profile = register_vertika_profile(
     app, db, current_user, roles_required, ROLE_MASTER, page, csrf_field,
     audit, utc_now
+)
+
+# Captação de estabelecimentos por Google Places (dados públicos para triagem).
+from lead_intelligence import register_capture_module
+register_capture_module(
+    app, db, User, Lead, ROLE_MASTER, login_required, roles_required,
+    current_user, page, csrf_field, clean_text, normalize_phone,
+    normalize_email, utc_now, audit, flash, redirect, url_for, request,
+    html, logger
 )
 
 
