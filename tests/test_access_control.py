@@ -1709,7 +1709,7 @@ class AccessControlTests(unittest.TestCase):
                 "event": "PAYMENT_CONFIRMED",
                 "payment": {
                     "id": "pay_test_001",
-                    "externalReference": order.external_reference
+                    "paymentLink": order.checkout_id
                 }
             }
             response = self.client.post(
