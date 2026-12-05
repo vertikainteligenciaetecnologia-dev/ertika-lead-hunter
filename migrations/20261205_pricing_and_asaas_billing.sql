@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS pricing_plans (
     updated_at TIMESTAMP WITHOUT TIME ZONE
 );
 
+ALTER TABLE pricing_plans
+    ADD COLUMN IF NOT EXISTS lead_price_rules_json TEXT DEFAULT '{}';
+
 CREATE TABLE IF NOT EXISTS subscription_orders (
     id SERIAL PRIMARY KEY,
     company_id INTEGER NOT NULL REFERENCES companies(id),
