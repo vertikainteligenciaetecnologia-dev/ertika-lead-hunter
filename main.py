@@ -4392,9 +4392,9 @@ def distribute_one_lead(lead, rules=None, actor_id=None):
             continue
 
         month_start = utc_now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        current_count = Lead.query.filter(
-            Lead.company_id == company.id,
-            Lead.created_at >= month_start
+        current_count = RoutingLog.query.filter(
+            RoutingLog.company_id == company.id,
+            RoutingLog.created_at >= month_start
         ).count()
 
         if company.lead_limit and current_count >= company.lead_limit:
