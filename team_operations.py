@@ -748,7 +748,7 @@ def register_team_operations(
                 "email_informado": email
             }, ensure_ascii=False),
             consent_contact=True, consent_share=share,
-            consent_text="Autorização de contato registrada no formulário empresarial.",
+            consent_text=("Autorizo contato sobre esta solicitação." + (" Autorizo também o compartilhamento dos dados com parceiros envolvidos nesta solicitação." if share else "")),
             consent_at=utc_now(), created_at=utc_now(), updated_at=utc_now()
         )
         db.session.add(lead)
