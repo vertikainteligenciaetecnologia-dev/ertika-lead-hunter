@@ -5755,7 +5755,13 @@ def contract_party_clause(partner_name, partner_document, partner_address):
 
 def build_contract_body(template_type, values):
     template = CONTRACT_TEMPLATES.get(template_type, CONTRACT_TEMPLATES["technology_services"])
-    return template["body"].format(
+    brand_note = (
+        "IDENTIFICAÇÃO COMERCIAL DA OPERAÇÃO: Vértika Inteligência & Tecnologia e Zashka. "
+        "Zashka é indicado aqui como nome de marca/apoio operacional; não será tratado "
+        "como pessoa jurídica signatária sem o preenchimento e a confirmação da razão "
+        "social e do CNPJ/CPF correspondentes.\n\n"
+    )
+    return brand_note + template["body"].format(
         provider_name=values.get("provider_name") or "Vértika Inteligência & Tecnologia",
         provider_document=values.get("provider_document") or "[PREENCHER CNPJ/CPF]",
         provider_address=values.get("provider_address") or "[PREENCHER ENDEREÇO]",
