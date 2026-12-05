@@ -285,6 +285,63 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Calculadora de redução de juros".encode(), response.data)
 
+
+    def test_collaborator_can_claim_only_unassigned_leads_in_own_company(self):
+        self.login_as(self.collab_a)
+        response = self.client.post(
+            f"/leads/{self.lead_a_unassigned.id}/assumir",
+            follow_redirects=False,
+        )
+        self.assertEqual(response.status_code, 302)
+        hunter.db.session.refresh(self.lead_a_unassigned)
+        self.assertEqual(self.lead_a_unassigned.assigned_user_id, self.collab_a.id)
+
+        response = self.client.post(
+            f"/leads/{self.lead_b.id}/assumir",
+            follow_redirects=False,
+        )
+        self.assertIn(response.status_code, (403, 404))
+        hunter.db.session.refresh(self.lead_b)
+        self.assertIsNone(self.lead_b.assigned_user_id)
+
+    def test_admin_team_presence_is_limited_to_own_company(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/api/equipe/presenca")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertTrue(all(person["id"] != self.admin_b.id for person in data["team"]))
+
+    def test_collaborator_cannot_access_company_billing_or_team_attendance(self):
+        self.login_as(self.collab_a)
+        self.assertIn(self.client.get("/empresa/cobrancas").status_code, (302, 403))
+        self.assertIn(self.client.get("/equipe/ponto").status_code, (302, 403))
+
+    def test_admin_can_view_only_own_company_customer_charges(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/empresa/cobrancas")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Cobranças dos clientes da empresa", response.get_data(as_text=True))
+        self.assertNotIn("Lead B privado", response.get_data(as_text=True))
+
+    def test_company_admin_cannot_create_platform_subscription_invoice(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/financeiro/nova")
+        self.assertEqual(response.status_code, 403)
+
+    def test_collaborator_time_clock_enforces_entry_before_lunch(self):
+        self.login_as(self.collab_a)
+        response = self.client.post("/ponto", data={"punch_type": "INICIO_ALMOCO"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(hunter.db.session.query(hunter.team_operations.AttendancePunch).count() if hasattr(hunter, "team_operations") else 0, 0)
+
+        response = self.client.post("/ponto", data={"punch_type": "ENTRADA"})
+        self.assertEqual(response.status_code, 302)
+        punches = hunter.db.session.execute(
+            hunter.db.text("SELECT punch_type FROM attendance_punches WHERE user_id = :uid"),
+            {"uid": self.collab_a.id},
+        ).fetchall()
+        self.assertEqual([row[0] for row in punches], ["ENTRADA"])
+
     def test_unauthenticated_user_is_redirected_to_login(self):
         response = self.client.get("/leads")
         self.assertEqual(response.status_code, 302)
