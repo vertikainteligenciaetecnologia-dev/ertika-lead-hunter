@@ -3714,11 +3714,11 @@ def create_company():
     </div>
     <script>
     async function lookupCompanyCnpj() {
-      const cnpj = document.getElementById("company-cnpj").value.replace(/\\D/g, "");
+      const cnpj = document.getElementById("company-cnpj").value.replace(/[^A-Z0-9]/gi, "");
       const feedback = document.getElementById("cnpj-feedback");
       feedback.textContent = "Consultando cadastro...";
       try {
-        const response = await fetch("/api/cnpj/" + encodeURIComponent(cnpj), {credentials:"same-origin"});
+        const response = await fetch("/api/cnpj?cnpj=" + encodeURIComponent(cnpj), {credentials:"same-origin"});
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Não foi possível consultar.");
         document.querySelector('[name="name"]').value = data.name || "";
@@ -6451,10 +6451,12 @@ def contract_access_or_404(contract_id):
     return contract
 
 
-@app.route("/api/cnpj/<cnpj>")
+@app.route("/api/cnpj", methods=["GET"])
+@app.route("/api/cnpj/<path:cnpj>", methods=["GET"])
 @login_required
 @roles_required(ROLE_MASTER, ROLE_ADMIN)
-def lookup_company_cnpj(cnpj):
+def lookup_company_cnpj(cnpj=None):
+    cnpj = cnpj or request.args.get("cnpj", "")
     digits = cnpj_digits(cnpj)
     if not valid_cnpj(digits):
         return jsonify({"error": "CNPJ inválido. Confira os 14 dígitos."}), 400
