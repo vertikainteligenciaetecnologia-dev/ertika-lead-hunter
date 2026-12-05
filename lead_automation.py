@@ -89,14 +89,22 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                 return redirect(url_for("master_lead_automation"))
             region = city + " - " + state
             query = clean_text(request.form.get("search_terms"), 250)
-            is_consumer_finance = category.lower() in ("redução de juros", "reducao de juros")
+            finance_categories = {
+                "redução de juros", "reducao de juros", "financiamento",
+                "empréstimo", "emprestimo", "juros e financiamentos"
+            }
+            is_consumer_finance = category.strip().lower() in finance_categories
             search_text = query or (category + " em " + region)
             campaign = Campaign(
                 company_id=None,
                 name="Captação automática — " + category + " — " + region,
                 segment=category,
-                offer="Prospecção empresarial",
-                description="Funil independente criado pela Captação Automática do Master.",
+                offer="Juros e financiamentos" if is_consumer_finance else "Prospecção empresarial",
+                description=(
+                    "Captação de interessados em juros e financiamentos, com formulário e consentimento."
+                    if is_consumer_finance else
+                    "Prospecção multissetorial criada pela Captação Automática do Master."
+                ),
                 target_profile=json.dumps({
                     "kind": "VH_AUTO_CAPTURE",
                     "category": category,
