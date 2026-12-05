@@ -30,44 +30,24 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
         except (ValueError, TypeError):
             return {}
 
-    def places_search(query, page_token=None):
-        api_key = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
-        if not api_key:
-            raise RuntimeError(
-                "A integração ainda não está configurada. O Master precisa "
-                "configurar GOOGLE_MAPS_API_KEY no ambiente do Render."
-            )
-        payload = {"textQuery": query, "pageSize": 20, "languageCode": "pt-BR"}
-        if page_token:
-            payload["pageToken"] = page_token
-        body = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            "https://places.googleapis.com/v1/places:searchText",
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "X-Goog-Api-Key": api_key,
-                "X-Goog-FieldMask": (
-                    "places.id,places.displayName,places.formattedAddress,"
-                    "places.nationalPhoneNumber,places.internationalPhoneNumber,"
-                    "places.websiteUri,places.primaryTypeDisplayName,nextPageToken"
-                ),
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=25) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:500]
-            app.logger.warning("Google Places respondeu HTTP %s: %s", exc.code, detail)
-            raise RuntimeError(
-                "A fonte Google Places recusou a pesquisa. Verifique a chave, "
-                "a ativação da Places API e o faturamento do projeto."
-            ) from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
-            app.logger.exception("Falha de comunicação com Google Places.")
-            raise RuntimeError("Não foi possível conectar à fonte de pesquisa.") from exc
+    from osm_provider import search_osm
+
+    def places_search(query, city, state, limit=100):
+        rows = search_osm(query, city, state, limit)
+        return {
+            "places": [{
+                "id": item.get("id"),
+                "displayName": {"text": item.get("name")},
+                "internationalPhoneNumber": item.get("phone"),
+                "formattedAddress": item.get("address"),
+                "websiteUri": item.get("website"),
+                "primaryTypeDisplayName": {"text": item.get("category")},
+                "sourceUrl": item.get("source_url"),
+                "latitude": item.get("lat"),
+                "longitude": item.get("lon")
+            } for item in rows],
+            "nextPageToken": None
+        }
 
     @app.route("/master/captacao-automatica", methods=["GET", "POST"])
     @roles_required(ROLE_MASTER)
@@ -84,7 +64,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                 target = int(target_raw)
             except (ValueError, TypeError):
                 target = 0
-            if not category or not city or not state or not 1 <= target <= 500:
+            if not category or not city or not state or not 1 <= target <= 100:
                 flash("Informe categoria, cidade, estado e quantidade entre 1 e 500.", "warning")
                 return redirect(url_for("master_lead_automation"))
             region = city + " - " + state
@@ -112,7 +92,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                     "valid_count": 0,
                     "duplicate_count": 0,
                     "search_query": search_text,
-                    "source": "Formulário público com consentimento" if is_consumer_finance else "Google Places API",
+                    "source": "Formulário público com consentimento" if is_consumer_finance else "OpenStreetMap (Nominatim + Overpass)",
                 }, ensure_ascii=False),
                 region=region,
                 status="Ativa" if is_consumer_finance else "Em andamento",
@@ -269,7 +249,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
               <div><label>Cidade</label><input name="city" maxlength="120" placeholder="Ex.: São Paulo" required></div>
               <div><label>Estado</label><input name="state" maxlength="80" placeholder="Ex.: SP" required></div>
             </div>
-            <label>Quantidade desejada</label><input type="number" name="target_count" min="1" max="500" value="50" required>
+            <label>Quantidade desejada</label><input type="number" name="target_count" min="1" max="100" value="50" required>
             <label>Termos de pesquisa (opcional)</label><input name="search_terms" maxlength="250" placeholder="Ex.: salão de beleza, cabeleireiro">
             <button class="btn btn-primary" type="submit">Criar funil e iniciar captação</button>
           </form>
@@ -310,8 +290,10 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
             return redirect(url_for("master_lead_automation", campaign_id=campaign.id))
         try:
             result = places_search(
-                profile.get("search_query", ""),
-                state_data.get("next_page_token")
+                profile.get("search_query") or profile.get("category", ""),
+                profile.get("city", ""),
+                profile.get("state", ""),
+                min(100, max(1, target - captured))
             )
             places = result.get("places") or []
             created = 0
@@ -351,11 +333,11 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                     qualification_data=json.dumps(details, ensure_ascii=False),
                     quality_score=0,
                     status="Novo",
-                    source="Google Places — dados empresariais públicos",
+                    source="OpenStreetMap — dados empresariais públicos",
                     notes="Prospecção B2B. Consentimento para contato não informado; verificar base legal e regras aplicáveis antes de qualquer abordagem.",
                     consent_contact=False,
                     consent_share=False,
-                    consent_text="Dados empresariais públicos consultados via Google Places. Nenhum consentimento presumido.",
+                    consent_text="Dados empresariais públicos consultados via OpenStreetMap. Nenhum consentimento presumido.",
                     created_at=utc_now(),
                     updated_at=utc_now(),
                 )
