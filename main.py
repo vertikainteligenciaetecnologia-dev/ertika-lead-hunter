@@ -3315,7 +3315,7 @@ def create_company():
     </div>
     <script>
     async function lookupCompanyCnpj() {
-      const cnpj = document.getElementById("company-cnpj").value.replace(/\\D/g, "");
+      const cnpj = document.getElementById("company-cnpj").value.replace(/\D/g, "");
       const feedback = document.getElementById("cnpj-feedback");
       feedback.textContent = "Consultando cadastro...";
       try {
@@ -5829,7 +5829,7 @@ def contract_template_content(template_type):
 def contract_detail_content(contract, public_url=None):
     client_signed = bool(contract.client_signed_at)
     provider_signed = bool(contract.provider_signed_at)
-    body = html.escape(contract.contract_body or contract.notes or "").replace("\\n", "<br>")
+    body = html.escape(contract.contract_body or contract.notes or "").replace("\n", "<br>")
     share_message = "Olá! Segue o contrato para conferência e assinatura eletrônica: " + (public_url or "")
     whatsapp_url = "https://wa.me/?text=" + quote(share_message)
     email_ready = bool(contract.client_email)
@@ -6130,7 +6130,7 @@ def contract_detail(contract_id):
 @roles_required(ROLE_MASTER, ROLE_ADMIN)
 def print_contract(contract_id):
     contract = contract_access_or_404(contract_id)
-    body = html.escape(contract.contract_body or "").replace("\\n", "<br>")
+    body = html.escape(contract.contract_body or "").replace("\n", "<br>")
     return render_template_string("""
     <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{{ title }}</title><style>body{font-family:Arial,sans-serif;max-width:850px;margin:35px auto;padding:20px;line-height:1.65;color:#17263a}h1{font-size:22px}.actions{margin-bottom:25px}@media print{.actions{display:none}}</style></head>
