@@ -7350,6 +7350,8 @@ def start_plan_checkout(plan_id):
         "notificationEnabled": True,
         "externalReference": external_reference
     }
+    if billing_type == "BOLETO":
+        payload["dueDateLimitDays"] = 10
     try:
         result = asaas_request("/paymentLinks", payload)
         checkout_id = clean_text(result.get("id"), 100)
