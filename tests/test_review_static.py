@@ -36,6 +36,46 @@ class ReviewStaticChecks(unittest.TestCase):
         )
         self.assertIn('or selected_role != user.role', source)
 
+    def test_webhook_cannot_override_a_source_campaign(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "if source.campaign_id and campaign_id != source.campaign_id:",
+            source,
+        )
+        self.assertIn(
+            'Esta integração está vinculada a outra campanha.',
+            source,
+        )
+
+    def test_campaign_foreign_key_migration_is_idempotent_and_validated(self):
+        migration = (
+            ROOT / "migrations" / "20261205_campaign_foreign_keys.sql"
+        ).read_text(encoding="utf-8")
+        for constraint in (
+            "fk_leads_campaign_id_campaigns",
+            "fk_leads_source_id_lead_sources",
+            "fk_lead_sources_campaign_id_campaigns",
+        ):
+            with self.subTest(constraint=constraint):
+                self.assertIn(constraint, migration)
+        self.assertIn("IF NOT EXISTS", migration)
+        self.assertIn("VALIDATE CONSTRAINT", migration)
+
+    def test_activation_checklist_documents_migration_order(self):
+        checklist = (
+            ROOT / "docs" / "production-activation-checklist.md"
+        ).read_text(encoding="utf-8")
+        files = (
+            "20261204_create_lead_sources.sql",
+            "20261204_multisector_campaigns.sql",
+            "20261204_cnpj_branding_contract_signatures.sql",
+            "20261205_master_company_profile.sql",
+            "20261205_pricing_and_asaas_billing.sql",
+            "20261205_campaign_foreign_keys.sql",
+        )
+        positions = [checklist.index(name) for name in files]
+        self.assertEqual(positions, sorted(positions))
+
 
 if __name__ == "__main__":
     unittest.main()
