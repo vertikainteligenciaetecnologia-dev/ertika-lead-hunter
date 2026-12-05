@@ -1428,5 +1428,106 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(hunter.Contract.query.count(), 0)
 
+
+    def test_admin_can_view_public_pricing_plans(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/planos")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Básico".encode("utf-8"), response.data)
+        self.assertIn("Intermediário".encode("utf-8"), response.data)
+        self.assertIn("Avançado".encode("utf-8"), response.data)
+        self.assertIn(b"R$ 197,00", response.data)
+
+    def test_master_can_edit_plan_price_and_limits(self):
+        self.login_as(self.master)
+        self.client.get("/planos")
+        plan = hunter.PricingPlan.query.filter_by(code="basico").one()
+        response = self.client.post("/admin/planos", data={
+            "plan_id": str(plan.id),
+            "name": "Básico",
+            "description": "Plano editado",
+            "monthly_price": "219,00",
+            "included_leads": "25",
+            "extra_lead_price": "13,00",
+            "max_users": "3",
+            "max_campaigns": "2",
+            "features": "Captação de leads\\nRelatórios",
+            "active": "yes",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(plan.monthly_price, 219.0)
+        self.assertEqual(plan.included_leads, 25)
+        self.assertEqual(plan.max_users, 3)
+
+    def test_company_admin_cannot_edit_public_pricing_catalog(self):
+        self.login_as(self.admin_a)
+        response = self.client.get("/admin/planos")
+        self.assertEqual(response.status_code, 403)
+
+    def test_upgrade_checkout_creates_pending_order_without_claiming_payment(self):
+        self.company_a.document = "00000000000191"
+        self.company_a.email = "financeiro@empresa-a.test"
+        hunter.db.session.commit()
+        self.login_as(self.admin_a)
+        self.client.get("/planos")
+        plan = hunter.PricingPlan.query.filter_by(code="intermediario").one()
+        with patch("main.asaas_request", return_value={"id": "checkout_test_123"}):
+            response = self.client.post(f"/planos/{plan.id}/checkout")
+        self.assertEqual(response.status_code, 302)
+        order = hunter.SubscriptionOrder.query.one()
+        self.assertEqual(order.status, "PENDING")
+        self.assertIn("checkoutSession/show?id=checkout_test_123", order.checkout_url)
+        self.assertEqual(self.company_a.plan_name, "Inicial")
+
+    def test_asaas_webhook_activates_plan_only_after_verified_paid_event(self):
+        self.company_a.document = "00000000000191"
+        self.company_a.email = "financeiro@empresa-a.test"
+        hunter.db.session.commit()
+        self.login_as(self.admin_a)
+        self.client.get("/planos")
+        plan = hunter.PricingPlan.query.filter_by(code="avancado").one()
+        with patch("main.asaas_request", return_value={"id": "checkout_paid_123"}):
+            self.client.post(f"/planos/{plan.id}/checkout")
+        order = hunter.SubscriptionOrder.query.one()
+        previous_token = os.environ.get("ASAAS_WEBHOOK_TOKEN")
+        os.environ["ASAAS_WEBHOOK_TOKEN"] = "webhook-test-secret"
+        try:
+            payload = {
+                "id": "evt_test_001",
+                "event": "CHECKOUT_PAID",
+                "checkout": {
+                    "id": order.checkout_id,
+                    "externalReference": order.external_reference
+                }
+            }
+            response = self.client.post(
+                "/webhooks/asaas",
+                json=payload,
+                headers={"asaas-access-token": "webhook-test-secret"}
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(order.status, "PAID")
+            self.assertEqual(self.company_a.plan_name, "Avançado")
+            self.assertEqual(self.company_a.monthly_fee, 797.0)
+            duplicate = self.client.post(
+                "/webhooks/asaas",
+                json=payload,
+                headers={"asaas-access-token": "webhook-test-secret"}
+            )
+            self.assertTrue(duplicate.get_json()["duplicate"])
+        finally:
+            if previous_token is None:
+                os.environ.pop("ASAAS_WEBHOOK_TOKEN", None)
+            else:
+                os.environ["ASAAS_WEBHOOK_TOKEN"] = previous_token
+
+    def test_asaas_webhook_rejects_missing_or_invalid_secret(self):
+        response = self.client.post(
+            "/webhooks/asaas",
+            json={"id": "evt-no-secret", "event": "CHECKOUT_PAID"},
+            headers={"asaas-access-token": "wrong"}
+        )
+        self.assertEqual(response.status_code, 401)
+
 if __name__ == "__main__":
     unittest.main()
