@@ -1542,6 +1542,7 @@ class AccessControlTests(unittest.TestCase):
         self.assertIsNone(hunter.User.query.filter_by(email="extra-a@test.local").first())
 
     def test_basic_plan_enforces_active_campaign_limit(self):
+        self.client.get("/planos")
         self.company_a.plan_name = "Básico"
         hunter.db.session.add(hunter.Campaign(
             company_id=self.company_a.id,
