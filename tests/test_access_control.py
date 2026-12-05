@@ -1856,5 +1856,47 @@ class AccessControlTests(unittest.TestCase):
             else:
                 os.environ["META_PAGE_ACCESS_TOKEN"] = old_token
 
+    def test_webhook_source_cannot_redirect_lead_to_another_campaign(self):
+        assigned = hunter.Campaign(
+            company_id=None,
+            name="Campanha vinculada",
+            segment="Financeiro",
+            offer="Análise",
+            status="Ativa",
+            created_by=self.master.id,
+        )
+        other = hunter.Campaign(
+            company_id=None,
+            name="Outra campanha",
+            segment="Tecnologia",
+            offer="Automação",
+            status="Ativa",
+            created_by=self.master.id,
+        )
+        hunter.db.session.add_all([assigned, other])
+        hunter.db.session.commit()
+        source = self.create_source("Fonte vinculada", "bound-source-token")
+        source.campaign_id = assigned.id
+        hunter.db.session.commit()
+
+        response = self.client.post(
+            "/api/v1/leads",
+            json={
+                "name": "Tentativa de redirecionamento",
+                "phone": "11988887777",
+                "campaign_id": other.id,
+                "consent_contact": True,
+                "consent_share": False,
+                "consent_text": "Autorizo contato.",
+            },
+            headers={"Authorization": "Bearer bound-source-token"},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            hunter.Lead.query.filter_by(phone="11988887777").count(),
+            0,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
