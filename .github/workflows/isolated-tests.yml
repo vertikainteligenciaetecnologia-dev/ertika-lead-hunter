@@ -1,5 +1,5 @@
 name: Isolated application tests
-# Runs the isolated safety suite on every update to the audit branch.
+# Runs syntax checks and isolated access-control, pricing and billing tests on every audit branch update.
 
 'on':
   push:
