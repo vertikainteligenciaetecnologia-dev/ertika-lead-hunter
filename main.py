@@ -3686,6 +3686,11 @@ def create_user():
         else:
             company_id = actor.company_id
             role = ROLE_COLLABORATOR
+            company = db.session.get(Company, company_id)
+            plan = company_active_plan(company)
+            if plan and User.query.filter_by(company_id=company_id).count() >= plan.max_users:
+                flash("O limite de usuários do seu plano foi atingido. Faça upgrade para adicionar mais pessoas.", "warning")
+                return redirect(url_for("users"))
 
         new_user = User(
             company_id=company_id,
@@ -4375,8 +4380,10 @@ def distribute_one_lead(lead, rules=None, actor_id=None):
         ):
             continue
 
-        current_count = Lead.query.filter_by(
-            company_id=company.id
+        month_start = utc_now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        current_count = Lead.query.filter(
+            Lead.company_id == company.id,
+            Lead.created_at >= month_start
         ).count()
 
         if company.lead_limit and current_count >= company.lead_limit:
@@ -4493,6 +4500,16 @@ def campaigns():
         if not all([name, segment, offer]):
             flash("Informe nome, segmento e oferta para criar a campanha.", "warning")
             return redirect(url_for("campaigns"))
+        actor = current_user()
+        if actor.role == ROLE_ADMIN:
+            company = db.session.get(Company, actor.company_id)
+            plan = company_active_plan(company)
+            active_count = Campaign.query.filter_by(
+                company_id=actor.company_id, status="Ativa"
+            ).count()
+            if plan and active_count >= plan.max_campaigns:
+                flash("O limite de campanhas ativas do seu plano foi atingido. Faça upgrade para ampliar sua operação.", "warning")
+                return redirect(url_for("campaigns"))
         campaign = Campaign(
             name=name, segment=segment, offer=offer,
             description=description, target_profile=target, region=region,
@@ -6573,6 +6590,15 @@ def plan_lead_prices(plan):
         return {}
 
 
+def company_active_plan(company):
+    if not company:
+        return None
+    return PricingPlan.query.filter(
+        db.func.lower(PricingPlan.name) == (company.plan_name or "").lower(),
+        PricingPlan.active.is_(True)
+    ).first()
+
+
 def plan_features(plan):
     try:
         values = json.loads(plan.features_json or "[]")
@@ -6839,7 +6865,7 @@ def start_plan_checkout(plan_id):
         "customerData": {
             "name": company.trade_name or company.name,
             "email": company.email,
-            "cpfCnpj": company.document,
+            "cpfCnpj": cnpj_digits(company.document),
             "phone": normalize_phone(company.phone) or None
         },
         "subscription": {
