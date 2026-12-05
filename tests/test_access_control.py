@@ -242,6 +242,8 @@ class AccessControlTests(unittest.TestCase):
             data={
                 "_csrf_token": token,
                 "title": "Contrato de teste",
+                "client_document": "12345678901",
+                "provider_document": "12345678000195",
                 "status": "Ativo",
                 "amount": "123,45",
                 "start_date": "2026-01-01",
@@ -1280,6 +1282,7 @@ class AccessControlTests(unittest.TestCase):
             "title": "Prestação de serviços — teste",
             "client_name": "Cliente Exemplo Ltda.",
             "client_document": "12345678000199",
+            "provider_document": "12345678000195",
             "client_email": "cliente@example.test",
             "provider_name": "Vértika Inteligência & Tecnologia",
             "amount": "0",
@@ -1410,6 +1413,20 @@ class AccessControlTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         with self.client.session_transaction() as sess:
             self.assertNotIn("uid", sess)
+
+
+    def test_contract_cannot_be_sent_without_identification_of_both_parties(self):
+        self.login_as(self.admin_a)
+        page = self.client.get("/contratos/novo")
+        token = self.csrf_from(page)
+        response = self.client.post("/contratos/novo", data={
+            "_csrf_token": token,
+            "template_type": "technology_services",
+            "title": "Contrato sem identificação",
+            "client_name": "Cliente sem documento",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(hunter.Contract.query.count(), 0)
 
 if __name__ == "__main__":
     unittest.main()
