@@ -1924,5 +1924,25 @@ class AccessControlTests(unittest.TestCase):
         self.assertNotIn("Rascunho interno Vértika".encode("utf-8"), response.data)
 
 
+    def test_collaborator_can_set_personal_monthly_conversion_goal(self):
+        self.login_as(self.collab_a)
+        page = self.client.get("/painel")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Minha meta do mês".encode("utf-8"), page.data)
+        token = self.csrf_from(page)
+        response = self.client.post(
+            "/minha-meta",
+            data={"_csrf_token": token, "monthly_goal": "12"},
+        )
+        self.assertEqual(response.status_code, 302)
+        saved = hunter.AuditLog.query.filter_by(
+            user_id=self.collab_a.id,
+            action="META_COMERCIAL",
+        ).one()
+        self.assertIn('"target": 12', saved.details)
+        refreshed = self.client.get("/painel")
+        self.assertIn(b'value="12"', refreshed.data)
+
+
 if __name__ == "__main__":
     unittest.main()
