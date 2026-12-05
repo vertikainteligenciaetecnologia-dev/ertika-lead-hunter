@@ -1394,5 +1394,22 @@ class AccessControlTests(unittest.TestCase):
             0,
         )
 
+
+    def test_branded_login_link_rejects_user_from_another_tenant(self):
+        page = self.client.get(f"/login?empresa={self.company_b.id}")
+        token = self.csrf_from(page)
+        response = self.client.post(
+            f"/login?empresa={self.company_b.id}",
+            data={
+                "_csrf_token": token,
+                "email": "admin-a@test.local",
+                "password": "test-password-123",
+                "role": hunter.ROLE_ADMIN,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        with self.client.session_transaction() as sess:
+            self.assertNotIn("uid", sess)
+
 if __name__ == "__main__":
     unittest.main()
