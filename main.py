@@ -1154,11 +1154,14 @@ def navigation_items(user):
     items = [
         ("Painel", "dashboard"),
         ("Leads", "leads"),
+        ("Calculadora", "basic_calculator"),
         ("Calculadora de redução de juros", "interest_calculator"),
         ("Pesquisa global", "global_search"),
-        ("Central de Ajuda", "help_center"),
-        ("Planos e upgrade", "pricing_plans")
+        ("Central de Ajuda", "help_center")
     ]
+
+    if user.role in (ROLE_MASTER, ROLE_ADMIN):
+        items.append(("Planos da plataforma", "pricing_plans"))
 
     if user.role == ROLE_MASTER:
         items += [
@@ -1243,6 +1246,8 @@ def page(title, content, user=None):
         </div>
       </div>
       <div class="top-actions">
+        <button type="button" class="btn btn-light" onclick="history.back()" aria-label="Voltar">← Voltar</button>
+        <button type="button" class="btn btn-light" onclick="history.forward()" aria-label="Avançar">Avançar →</button>
         <a href="{{ url_for('dashboard') }}">Início</a>
         <a href="{{ url_for('global_search') }}">Buscar</a>
         <a href="{{ url_for('help_center') }}">Ajuda</a>
@@ -5218,13 +5223,13 @@ def change_password():
         {csrf}
 
         <label>Senha atual</label>
-        <input type="password" name="old_password" required>
+        <div class="password-wrap"><input id="old-password" type="password" name="old_password" required><button class="password-toggle" type="button" onclick="togglePassword('old-password',this)">Mostrar</button></div>
 
         <label>Nova senha</label>
-        <input type="password" name="new_password" minlength="10" required>
+        <div class="password-wrap"><input id="new-password" type="password" name="new_password" minlength="10" required><button class="password-toggle" type="button" onclick="togglePassword('new-password',this)">Mostrar</button></div>
 
         <label>Confirme a nova senha</label>
-        <input type="password" name="confirmation" minlength="10" required>
+        <div class="password-wrap"><input id="confirm-password" type="password" name="confirmation" minlength="10" required><button class="password-toggle" type="button" onclick="togglePassword('confirm-password',this)">Mostrar</button></div>
 
         <button class="btn btn-primary" style="margin-top:15px">
           Alterar senha
@@ -5315,6 +5320,69 @@ def interest_calculator():
     </script>
     """
     return page("Calculadora de redução de juros", content)
+
+
+@app.route("/calculadora")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
+def basic_calculator():
+    content = """
+    <div class="panel" style="max-width:390px;margin:auto;background:#0b1830;color:#fff">
+      <h2 style="color:#fff">Calculadora Vértika</h2>
+      <input id="basic-display" value="0" readonly aria-label="Visor da calculadora"
+             style="font-size:30px;text-align:right;background:#eaf1f8;color:#10243c;font-weight:800;margin-bottom:12px">
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
+        <button class="btn btn-light" type="button" onclick="calcClear()">AC</button>
+        <button class="btn btn-light" type="button" onclick="calcBack()">⌫</button>
+        <button class="btn btn-light" type="button" onclick="calcPercent()">%</button>
+        <button class="btn btn-gold" type="button" onclick="calcOp('/')">÷</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('7')">7</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('8')">8</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('9')">9</button>
+        <button class="btn btn-gold" type="button" onclick="calcOp('*')">×</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('4')">4</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('5')">5</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('6')">6</button>
+        <button class="btn btn-gold" type="button" onclick="calcOp('-')">−</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('1')">1</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('2')">2</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('3')">3</button>
+        <button class="btn btn-gold" type="button" onclick="calcOp('+')">+</button>
+        <button class="btn btn-light" type="button" onclick="calcSign()">±</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('0')">0</button>
+        <button class="btn btn-light" type="button" onclick="calcDigit('.')">,</button>
+        <button class="btn btn-primary" type="button" onclick="calcEquals()">=</button>
+      </div>
+    </div>
+    <script>
+    (function(){
+      var display=document.getElementById('basic-display'), stored=null, op=null, fresh=true;
+      function show(v){display.value=String(v).replace('.',',');}
+      window.calcDigit=function(d){
+        if(fresh){display.value=d==='.'?'0,':d;fresh=false;return;}
+        if(d==='.' && display.value.includes(','))return;
+        if(display.value==='0' && d!=='.')display.value=d;else display.value+=d;
+      };
+      window.calcOp=function(next){
+        var v=Number(display.value.replace(',','.'));
+        if(!Number.isFinite(v))return;
+        if(op && !fresh)run(); stored=Number(display.value.replace(',','.'));op=next;fresh=true;
+      };
+      function run(){
+        var v=Number(display.value.replace(',','.'));
+        if(op==='/ ' || (op==='/' && v===0)){show('Erro');stored=null;op=null;fresh=true;return;}
+        if(op==='+')v=stored+v;else if(op==='-')v=stored-v;else if(op==='*')v=stored*v;else if(op==='/')v=stored/v;
+        show(Number.isFinite(v)?Number(v.toFixed(8)): 'Erro');stored=null;op=null;fresh=true;
+      }
+      window.calcEquals=function(){if(op!==null)run();};
+      window.calcClear=function(){stored=null;op=null;fresh=true;show(0);};
+      window.calcBack=function(){if(fresh)return;display.value=display.value.slice(0,-1)||'0';};
+      window.calcPercent=function(){var v=Number(display.value.replace(',','.'));show(Number.isFinite(v)?v/100:'Erro');fresh=true;};
+      window.calcSign=function(){var v=Number(display.value.replace(',','.'));show(Number.isFinite(v)?-v:'Erro');};
+    })();
+    </script>
+    """
+    return page("Calculadora Vértika", content)
 
 
 @app.route("/health")
@@ -5931,7 +5999,11 @@ def contract_access_or_404(contract_id):
         abort(404)
     actor = current_user()
     if actor.role != ROLE_MASTER and contract.company_id != actor.company_id:
-        abort(403)
+        abort(404)
+    # O administrador da empresa cliente só recebe contratos formalmente
+    # encaminhados pela Vértika; rascunhos permanecem exclusivos do MASTER.
+    if actor.role == ROLE_ADMIN and not contract.sent_at:
+        abort(404)
     return contract
 
 
@@ -5993,7 +6065,7 @@ def lookup_company_cnpj(cnpj):
 
 @app.route("/api/contratos/modelos/<template_type>")
 @login_required
-@roles_required(ROLE_MASTER, ROLE_ADMIN)
+@roles_required(ROLE_MASTER)
 def contract_template_content(template_type):
     if template_type not in CONTRACT_TEMPLATES:
         return jsonify({"error": "Modelo não encontrado."}), 404
@@ -6110,6 +6182,7 @@ def contracts_v2():
     query = Contract.query
     if actor.role != ROLE_MASTER:
         query = query.filter_by(company_id=actor.company_id)
+        query = query.filter(Contract.sent_at.isnot(None))
     records = query.order_by(Contract.created_at.desc()).all()
     rows = ""
     for item in records:
@@ -6125,11 +6198,17 @@ def contracts_v2():
             amount=format_money(item.amount),
             url=url_for("contract_detail", contract_id=item.id)
         )
-    content = """
+    create_panel = """
     <div class="panel">
       <p>Modelos com cláusulas-base editáveis. Preencha os dados das partes, revise todos os campos e somente então encaminhe para assinatura.</p>
       <a class="btn btn-primary" href="{new_url}">Criar contrato a partir de modelo</a>
     </div>
+    """ if actor.role == ROLE_MASTER else """
+    <div class="panel">
+      <p>Estes são os contratos encaminhados pela Vértika para sua empresa. Você pode visualizar e assinar, mas não editar nem criar contratos.</p>
+    </div>
+    """
+    content = create_panel + """
     <div class="panel table-wrap"><table>
       <thead><tr><th>Conta/empresa</th><th>Contratante</th><th>Documento</th><th>Status</th><th>Valor</th><th></th></tr></thead>
       <tbody>{rows}</tbody>
@@ -6140,6 +6219,8 @@ def contracts_v2():
 
 def create_contract_v2():
     actor = current_user()
+    if actor.role != ROLE_MASTER:
+        abort(403)
     if request.method == "POST":
         if actor.role == ROLE_MASTER:
             tenant_id = safe_int(request.form.get("company_id"))
@@ -6440,7 +6521,7 @@ def print_contract(contract_id):
 
 @app.route("/contratos/<int:contract_id>/link", methods=["POST"])
 @login_required
-@roles_required(ROLE_MASTER, ROLE_ADMIN)
+@roles_required(ROLE_MASTER)
 def renew_contract_link(contract_id):
     contract = contract_access_or_404(contract_id)
     if contract.client_signed_at:
@@ -6755,6 +6836,7 @@ def asaas_request(path, payload):
 
 @app.route("/planos")
 @login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
 def pricing_plans():
     ensure_default_pricing_plans()
     actor = current_user()
@@ -6781,8 +6863,8 @@ def pricing_plans():
                 '<form method="post" action="' + url_for("start_plan_checkout", plan_id=plan.id) + '">'
                 + csrf_field()
                 + '<button class="btn btn-primary" type="submit">Fazer upgrade</button></form>'
-                if actor.role == ROLE_ADMIN and company else
-                '<span class="muted">Solicite ao administrador da empresa</span>'
+                if actor.role == ROLE_MASTER and company else
+                '<span class="muted">A contratação e os upgrades são gerenciados pela Vértika.</span>'
             )
         )
         cards += """
@@ -7090,7 +7172,7 @@ def asaas_billing_webhook():
 # Reaproveita os endereços já usados no menu e em testes, substituindo
 # somente a implementação das duas telas antigas de contratos.
 app.view_functions["contracts"] = roles_required(ROLE_MASTER, ROLE_ADMIN)(contracts_v2)
-app.view_functions["create_contract"] = roles_required(ROLE_MASTER, ROLE_ADMIN)(create_contract_v2)
+app.view_functions["create_contract"] = roles_required(ROLE_MASTER)(create_contract_v2)
 
 
 # Captação automática segmentada por nicho (somente Master).
