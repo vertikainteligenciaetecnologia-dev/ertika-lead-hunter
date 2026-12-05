@@ -675,7 +675,7 @@ def csrf_field():
 @app.before_request
 def protect_post_requests():
     # O webhook de integração usa autenticação Bearer própria.
-    if request.endpoint in ("api_capture_lead", "asaas_billing_webhook"):
+    if request.endpoint in ("api_capture_lead", "asaas_billing_webhook", "meta_leadgen_receive"):
         return
 
     if request.method == "POST":
