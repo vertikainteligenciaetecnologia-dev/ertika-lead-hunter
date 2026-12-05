@@ -9,16 +9,20 @@ Esta branch é uma candidata isolada. Ela ainda não foi mesclada em `main` nem 
 - Fazer backup verificável do PostgreSQL antes de qualquer alteração de schema.
 - Não habilitar `RUN_DB_MIGRATIONS=true` como configuração permanente.
 
-## Nova tabela de integrações
+## Ordem obrigatória das migrações
 
-A tela **Integrações** depende da tabela `lead_sources`.
+As migrações abaixo devem ser aplicadas em uma cópia de homologação criada a partir do backup validado. A ordem importa: a migração de campanhas depende da tabela `lead_sources`.
 
-1. Fazer backup do banco.
-2. Revisar e aplicar, com autorização, `migrations/20261204_create_lead_sources.sql`.
-3. Confirmar que a tabela foi criada sem alterar as tabelas existentes.
-4. Só então publicar a versão que inclui o painel de integrações.
+1. `migrations/20261204_create_lead_sources.sql` — cria as fontes de integração.
+2. `migrations/20261204_multisector_campaigns.sql` — cria campanhas e acrescenta os campos de origem e qualificação aos leads.
+3. `migrations/20261204_cnpj_branding_contract_signatures.sql` — acrescenta os campos cadastrais e de assinatura aos contratos.
+4. `migrations/20261205_master_company_profile.sql` — cria o cadastro institucional da Vértika.
+5. `migrations/20261205_pricing_and_asaas_billing.sql` — cria planos, pedidos de assinatura e eventos de cobrança.
+6. `migrations/20261205_campaign_foreign_keys.sql` — adiciona e valida as chaves estrangeiras entre leads, fontes e campanhas.
 
-A migration é aditiva: cria somente a tabela e o índice de fontes. Não apaga nem atualiza registros existentes.
+Depois de cada execução, conferir o resultado e interromper a sequência se houver erro. As migrations são aditivas e idempotentes, mas isso não substitui backup nem teste de aplicação.
+
+**Não executar esta sequência no PostgreSQL original do Render.** Primeiro criar um branch/banco de homologação separado a partir da cópia validada no Neon. O branch de importação deve permanecer preservado como cópia de referência.
 
 ## Recuperação de senha por e-mail
 
