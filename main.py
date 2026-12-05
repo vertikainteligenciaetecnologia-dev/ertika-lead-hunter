@@ -7348,7 +7348,13 @@ def start_plan_checkout(plan_id):
         "value": float(plan.monthly_price),
         "subscriptionCycle": "MONTHLY",
         "notificationEnabled": True,
-        "externalReference": external_reference
+        "externalReference": external_reference,
+        "limit": 1,
+        "callback": {
+            "successUrl": url_for("pricing_plans", _external=True),
+            "cancelUrl": url_for("pricing_plans", _external=True),
+            "expiredUrl": url_for("pricing_plans", _external=True)
+        }
     }
     if billing_type == "BOLETO":
         payload["dueDateLimitDays"] = 10
