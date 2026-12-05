@@ -7400,10 +7400,15 @@ def asaas_billing_webhook():
     external_reference = clean_text(
         checkout.get("externalReference") or payload.get("externalReference"), 120
     )
-    checkout_id = clean_text(checkout.get("id") or payload.get("checkoutId"), 100)
+    payment_link_id = clean_text(
+        checkout.get("paymentLink") or payload.get("paymentLink") or payload.get("checkoutId"), 100
+    )
+    checkout_id = clean_text(payment_link_id or checkout.get("id"), 100)
     order = None
     if external_reference:
         order = SubscriptionOrder.query.filter_by(external_reference=external_reference).first()
+    if not order and payment_link_id:
+        order = SubscriptionOrder.query.filter_by(checkout_id=payment_link_id).first()
     if not order and checkout_id:
         order = SubscriptionOrder.query.filter_by(checkout_id=checkout_id).first()
     db.session.add(BillingWebhookEvent(
