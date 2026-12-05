@@ -1247,7 +1247,7 @@ def page(title, content, user=None):
         style=STYLE,
         shell=render_template_string(
             shell,
-            top=render_template_string(top),
+            top=render_template_string(top, company_name=html.escape(company_name)),
             nav=nav,
             company_name=html.escape(company_name),
             role_name=role_names.get(user.role, "USUÁRIO"),
@@ -3335,7 +3335,7 @@ def create_company():
       }
     }
     </script>
-    """.format(csrf=csrf_field())
+    """.replace("{csrf}", csrf_field())
 
     return page("Nova empresa", content)
 
@@ -5810,6 +5810,22 @@ def lookup_company_cnpj(cnpj):
     })
 
 
+@app.route("/api/contratos/modelos/<template_type>")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def contract_template_content(template_type):
+    if template_type not in CONTRACT_TEMPLATES:
+        return jsonify({"error": "Modelo não encontrado."}), 404
+    values = {
+        "provider_name": "Vértika Inteligência & Tecnologia",
+        "client_name": "[PREENCHER RAZÃO SOCIAL/NOME]",
+    }
+    return jsonify({
+        "label": CONTRACT_TEMPLATES[template_type]["label"],
+        "body": build_contract_body(template_type, values)
+    })
+
+
 def contract_detail_content(contract, public_url=None):
     client_signed = bool(contract.client_signed_at)
     provider_signed = bool(contract.provider_signed_at)
@@ -6056,12 +6072,32 @@ def create_contract_v2():
         <label>Endereço</label><input name="partner_address" maxlength="300">
         <div class="grid"><div><label>Valor (R$), se aplicável</label><input name="amount" placeholder="Deixe 0 se não definido"></div><div><label>Início</label><input type="date" name="start_date"></div><div><label>Fim</label><input type="date" name="end_date"></div></div>
         <label>Cláusulas e conteúdo integral — revise e edite antes de salvar</label>
-        <textarea name="contract_body" rows="24" maxlength="30000" placeholder="O modelo selecionado será carregado automaticamente ao salvar, caso deixe este campo vazio."></textarea>
+        <textarea id="contract-body" name="contract_body" rows="24" maxlength="30000">{default_body}</textarea>
+        <script>
+        async function loadContractTemplate() {
+          const kind = document.querySelector('[name="template_type"]').value;
+          const field = document.getElementById("contract-body");
+          try {
+            const response = await fetch("/api/contratos/modelos/" + encodeURIComponent(kind), {credentials:"same-origin"});
+            const data = await response.json();
+            if (response.ok) field.value = data.body;
+          } catch (error) { /* Mantém o modelo já carregado se a rede falhar. */ }
+        }
+        document.querySelector('[name="template_type"]').addEventListener("change", loadContractTemplate);
+        </script>
         <label>Observações internas</label><textarea name="notes" maxlength="3000"></textarea>
         <button class="btn btn-primary" type="submit">Salvar contrato e gerar link de assinatura</button>
       </form>
     </div>
-    """.format(csrf=csrf_field(), company_field=company_field, template_options=template_options)
+    """.format(
+        csrf=csrf_field(),
+        company_field=company_field,
+        template_options=template_options,
+        default_body=html.escape(build_contract_body(
+            "technology_services",
+            {"provider_name": "Vértika Inteligência & Tecnologia"}
+        ))
+    )
     return page("Novo contrato", content, actor)
 
 
