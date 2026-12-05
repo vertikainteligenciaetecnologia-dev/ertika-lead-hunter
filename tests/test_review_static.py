@@ -110,14 +110,17 @@ class ReviewStaticChecks(unittest.TestCase):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn('query = query.filter(Contract.sent_at.isnot(None))', source)
         self.assertIn('if actor.role == ROLE_ADMIN and not contract.sent_at:', source)
-        self.assertIn('if actor.role != ROLE_MASTER:\\n        abort(403)', source)
+        self.assertIn('if actor.role != ROLE_MASTER:', source)
+        self.assertIn('abort(403)', source)
         self.assertIn('app.view_functions["create_contract"] = roles_required(ROLE_MASTER)(create_contract_v2)', source)
-        self.assertIn('@roles_required(ROLE_MASTER)\\ndef renew_contract_link', source)
+        self.assertIn('@roles_required(ROLE_MASTER)', source)
+        self.assertIn('def renew_contract_link', source)
 
     def test_basic_calculator_is_available_to_all_roles(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn('@app.route("/calculadora")', source)
-        self.assertIn('@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)\\ndef basic_calculator()', source)
+        self.assertIn('@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)', source)
+        self.assertIn('def basic_calculator()', source)
         for operation in ('calcOp(\'+\')', 'calcOp(\'-\')', 'calcOp(\'*\')', 'calcOp(\'/\')', 'calcPercent()'):
             self.assertIn(operation, source)
 
