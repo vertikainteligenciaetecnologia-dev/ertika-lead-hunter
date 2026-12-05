@@ -1304,6 +1304,9 @@ def page(title, content, user=None):
         ROLE_COLLABORATOR: "COLABORADOR"
     }
 
+    active_campaigns = Campaign.query.filter_by(status="Ativa").order_by(
+        Campaign.created_at.desc()
+    ).limit(50).all()
     return render_template_string(
         """
         <!doctype html>
@@ -1371,14 +1374,31 @@ def landing():
               organizar oportunidades comerciais e acompanhar cada etapa
               do atendimento com transparência e segurança.
             </p>
-            <a class="btn btn-gold" href="#cadastro">
-              Quero receber atendimento
+            <a class="btn btn-gold" href="#campanhas">
+              Ver campanhas e serviços
             </a>
+          </section>
+
+          <section class="public-section" id="campanhas">
+            <div class="panel">
+              <h2>Escolha o serviço ou assunto de seu interesse</h2>
+              <p class="muted">Cada empresa pode divulgar campanhas próprias, com formulário e perguntas adequadas ao segmento.</p>
+              {% for campaign in active_campaigns %}
+                <div style="border:1px solid #e3e9f1;border-radius:12px;padding:15px;margin:10px 0">
+                  <div style="font-size:12px;color:#1677d2;font-weight:800">{{ campaign.segment }}</div>
+                  <h3 style="margin:6px 0">{{ campaign.offer }}</h3>
+                  <p class="muted">{{ campaign.description or campaign.name }}</p>
+                  <a class="btn btn-primary" href="{{ url_for('public_campaign_capture', campaign_id=campaign.id) }}">Tenho interesse</a>
+                </div>
+              {% else %}
+                <p class="muted">No momento não há campanhas públicas ativas. Você ainda pode usar o formulário geral de juros e financiamentos abaixo.</p>
+              {% endfor %}
+            </div>
           </section>
 
           <section class="public-section" id="cadastro">
             <div class="panel">
-              <h2>Solicite uma análise</h2>
+              <h2>Formulário geral — juros e financiamentos</h2>
               <p class="muted">
                 Preencha seus dados para que a equipe possa entrar em contato.
                 O envio não garante aprovação de crédito ou redução de parcelas.
@@ -1460,7 +1480,8 @@ def landing():
         """,
         style=STYLE,
         csrf=csrf_field(),
-        modalities=MODALITIES
+        modalities=MODALITIES,
+        active_campaigns=active_campaigns
     )
 
 
