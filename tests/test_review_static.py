@@ -28,6 +28,12 @@ class ReviewStaticChecks(unittest.TestCase):
             with self.subTest(role=value):
                 self.assertIn(f'value="{value}"', selector)
 
+    def test_login_explains_each_tenant_boundary(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("Gerencia todas as empresas e equipes da Vértika.", source)
+        self.assertIn("Acessa somente a própria empresa e seus colaboradores.", source)
+        self.assertIn("Acessa somente os leads atribuídos ou autorizados para você.", source)
+
     def test_server_rejects_missing_or_mismatched_role(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn(
