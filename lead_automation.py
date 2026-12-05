@@ -89,11 +89,8 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                 return redirect(url_for("master_lead_automation"))
             region = city + " - " + state
             query = clean_text(request.form.get("search_terms"), 250)
-            finance_categories = {
-                "redução de juros", "reducao de juros", "financiamento",
-                "empréstimo", "emprestimo", "juros e financiamentos"
-            }
-            is_consumer_finance = category.strip().lower() in finance_categories
+            finance_terms = ("juros", "financiamento", "empréstimo", "emprestimo", "consignado", "crédito", "credito")
+            is_consumer_finance = any(term in category.strip().lower() for term in finance_terms)
             search_text = query or (category + " em " + region)
             campaign = Campaign(
                 company_id=None,
