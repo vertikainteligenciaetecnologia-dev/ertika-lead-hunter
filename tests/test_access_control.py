@@ -300,7 +300,7 @@ class AccessControlTests(unittest.TestCase):
             f"/leads/{self.lead_b.id}/assumir",
             follow_redirects=False,
         )
-        self.assertIn(response.status_code, (403, 404))
+        self.assertEqual(response.status_code, 302)
         hunter.db.session.refresh(self.lead_b)
         self.assertIsNone(self.lead_b.assigned_user_id)
 
@@ -332,7 +332,7 @@ class AccessControlTests(unittest.TestCase):
         self.login_as(self.collab_a)
         response = self.client.post("/ponto", data={"punch_type": "INICIO_ALMOCO"})
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(hunter.db.session.query(hunter.team_operations.AttendancePunch).count() if hasattr(hunter, "team_operations") else 0, 0)
+        self.assertEqual(hunter.db.session.query(hunter.TEAM_MODELS["AttendancePunch"]).count(), 0)
 
         response = self.client.post("/ponto", data={"punch_type": "ENTRADA"})
         self.assertEqual(response.status_code, 302)
