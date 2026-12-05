@@ -100,5 +100,36 @@ class ReviewStaticChecks(unittest.TestCase):
         self.assertIn('"\\\\nCompartilhamento: "', source)
 
 
+    def test_tenant_plan_page_excludes_collaborators(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('@roles_required(ROLE_MASTER, ROLE_ADMIN)\ndef pricing_plans()', source)
+        self.assertIn('("Planos da plataforma", "pricing_plans")', source)
+        self.assertNotIn('("Planos e upgrade", "pricing_plans")', source)
+
+    def test_company_admin_contracts_are_read_only_and_only_sent_contracts(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('query = query.filter(Contract.sent_at.isnot(None))', source)
+        self.assertIn('if actor.role == ROLE_ADMIN and not contract.sent_at:', source)
+        self.assertIn('if actor.role != ROLE_MASTER:\\n        abort(403)', source)
+        self.assertIn('app.view_functions["create_contract"] = roles_required(ROLE_MASTER)(create_contract_v2)', source)
+        self.assertIn('@roles_required(ROLE_MASTER)\\ndef renew_contract_link', source)
+
+    def test_basic_calculator_is_available_to_all_roles(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('@app.route("/calculadora")', source)
+        self.assertIn('@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)\\ndef basic_calculator()', source)
+        for operation in ('calcOp(\'+\')', 'calcOp(\'-\')', 'calcOp(\'*\')', 'calcOp(\'/\')', 'calcPercent()'):
+            self.assertIn(operation, source)
+
+    def test_password_visibility_and_browser_navigation_are_available(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn('function togglePassword(id, button)', source)
+        self.assertIn('history.back()', source)
+        self.assertIn('history.forward()', source)
+        self.assertIn('id="old-password"', source)
+        self.assertIn('id="new-password"', source)
+        self.assertIn('id="confirm-password"', source)
+
+
 if __name__ == "__main__":
     unittest.main()
