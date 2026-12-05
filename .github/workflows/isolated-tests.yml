@@ -1,0 +1,43 @@
+name: Isolated application tests
+# Runs syntax checks and isolated access-control, pricing and billing tests on every audit branch update, including the current billing, quota and final CSRF and contract form and exact plan matching and authenticated test setup and final plan disclosure.
+
+'on':
+  push:
+    branches:
+      - audit/lead-hunter-safe-review
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Python ${{ matrix.python-version }} — compile and isolated tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    env:
+      DATABASE_URL: "sqlite:///:memory:"
+      SECRET_KEY: test-only-secret-key
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Check Python syntax
+        run: python -m compileall -q main.py tests
+      - name: Run isolated application tests
+        run: python -m unittest discover -s tests -v
