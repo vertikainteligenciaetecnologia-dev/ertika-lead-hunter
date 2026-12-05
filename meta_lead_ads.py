@@ -247,6 +247,7 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
         if payload.get("object") != "page":
             return jsonify({"ok": True, "ignored": True}), 200
         outcomes = []
+        had_errors = False
         for entry in payload.get("entry", []):
             page_id = entry.get("id")
             for change in entry.get("changes", []):
@@ -261,4 +262,9 @@ def register_meta_lead_ads(app, db, Campaign, Lead, clean_text,
                     db.session.rollback()
                     app.logger.exception("Could not import Meta lead %s", lead_id)
                     outcomes.append("error")
-        return jsonify({"ok": True, "results": outcomes}), 200
+                    had_errors = True
+        # Responder com erro transitório para que a Meta tente reenviar.
+        # Eventos já processados são idempotentes e serão reconhecidos como duplicados.
+        return jsonify({"ok": not had_errors, "results": outcomes}), (
+            503 if had_errors else 200
+        )
