@@ -1177,7 +1177,7 @@ def page(title, content, user=None):
     )
 
     company = current_company()
-    company_name = company.name if company else "Gestão global"
+    company_name = (company.trade_name or company.name) if company else "Gestão global"
 
     top = """
     <header class="topbar">
@@ -1752,7 +1752,7 @@ def login():
                 <div style="font-size:12px;color:#52677e">Plataforma estratégica</div>
                 {% if login_company %}
                   <div style="margin-top:8px;border-top:1px solid #dce5ef;padding-top:8px">
-                    <strong>{{ login_company.name }}</strong>
+                    <strong>{{ login_company.trade_name or login_company.name }}</strong>
                     <div style="font-size:12px;color:#52677e">Portal da empresa</div>
                   </div>
                 {% else %}
@@ -6050,6 +6050,9 @@ def create_contract_v2():
                 + public_url
                 + "\\n\\nSe tiver dúvidas sobre o documento, entre em contato com a empresa remetente."
             )
+        if email_sent:
+            contract.status = "Enviado"
+            db.session.commit()
         share_text = "Olá! Segue o contrato para conferência e assinatura eletrônica: " + public_url
         whatsapp_url = "https://wa.me/?text=" + quote(share_text)
         share_content = """
@@ -6221,6 +6224,9 @@ def renew_contract_link(contract_id):
             "Contrato para assinatura eletrônica — " + contract.title,
             "Olá,\\n\\nAssine o documento pelo link seguro (válido por 14 dias):\\n" + public_url
         )
+    if email_sent:
+        contract.status = "Enviado"
+        db.session.commit()
     message = "Contrato para assinatura: " + public_url
     whatsapp_url = "https://wa.me/?text=" + quote(message)
     content = """
