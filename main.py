@@ -6301,7 +6301,7 @@ def sign_contract_client_internal(contract_id):
 
 @app.route("/contratos/<int:contract_id>/assinar-interno", methods=["POST"])
 @login_required
-@roles_required(ROLE_MASTER, ROLE_ADMIN)
+@roles_required(ROLE_MASTER)
 def sign_contract_provider(contract_id):
     contract = contract_access_or_404(contract_id)
     if not contract.client_signed_at:
