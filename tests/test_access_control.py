@@ -411,6 +411,36 @@ class AccessControlTests(unittest.TestCase):
         response = self.client.get(f"/usuarios/{self.admin_b.id}/editar")
         self.assertEqual(response.status_code, 403)
 
+
+    def test_lunch_return_requires_full_sixty_minutes(self):
+        self.login_as(self.collab_a)
+        now = hunter.utc_now()
+        Punch = hunter.TEAM_MODELS["AttendancePunch"]
+        hunter.db.session.add_all([
+            Punch(company_id=self.company_a.id, user_id=self.collab_a.id,
+                  punch_type="ENTRADA", punched_at=now - timedelta(hours=3)),
+            Punch(company_id=self.company_a.id, user_id=self.collab_a.id,
+                  punch_type="INICIO_ALMOCO", punched_at=now - timedelta(minutes=30)),
+        ])
+        hunter.db.session.commit()
+        token = self.set_csrf()
+        response = self.client.post(
+            "/ponto",
+            data={"_csrf_token": token, "punch_type": "RETORNO_ALMOCO"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Punch.query.filter_by(user_id=self.collab_a.id).count(), 2)
+
+        lunch = Punch.query.filter_by(user_id=self.collab_a.id, punch_type="INICIO_ALMOCO").one()
+        lunch.punched_at = now - timedelta(minutes=61)
+        hunter.db.session.commit()
+        response = self.client.post(
+            "/ponto",
+            data={"_csrf_token": token, "punch_type": "RETORNO_ALMOCO"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Punch.query.filter_by(user_id=self.collab_a.id).count(), 3)
+
     def test_collaborator_time_clock_enforces_entry_before_lunch(self):
         self.login_as(self.collab_a)
         token = self.set_csrf()
