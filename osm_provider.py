@@ -99,8 +99,8 @@ def search_osm(category, city, state="", limit=100):
     else:
         selector = '["{}"{}]'.format(key, '="' + value + '"' if value else '')
         selectors = [
-            'node(around:{r},{lat},{lon})[name]{tag};'.format(tag=selector),
-            'way(around:{r},{lat},{lon})[name]{tag};'.format(tag=selector)
+            'node(around:{r},{lat},{lon})[name]{tag};'.format(r=radius, lat=lat, lon=lon, tag=selector),
+            'way(around:{r},{lat},{lon})[name]{tag};'.format(r=radius, lat=lat, lon=lon, tag=selector)
         ]
     query = '[out:json][timeout:25];(' + ''.join(
         item.format(r=radius, lat=lat, lon=lon) for item in selectors
