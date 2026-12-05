@@ -733,18 +733,19 @@ def register_team_operations(
               <label>Segmento / nicho de interesse *</label>
               <select name="segment" required>
                 <option value="">Selecione o segmento</option>
-                <option>Comércio e varejo</option><option>Alimentação e restaurantes</option>
-                <option>Beleza e estética</option><option>Saúde e clínicas</option>
-                <option>Educação</option><option>Imobiliário</option>
-                <option>Automotivo e oficinas</option><option>Pet shops e veterinária</option>
-                <option>Academias e esportes</option><option>Serviços profissionais</option>
-                <option>Tecnologia</option><option>Outro segmento</option>
+                <option data-placeholder="Qual produto ou categoria procura?">Comércio e varejo</option><option data-placeholder="Qual tipo de refeição, evento ou serviço procura?">Alimentação e restaurantes</option>
+                <option data-placeholder="Qual procedimento ou serviço de beleza procura?">Beleza e estética</option><option data-placeholder="Qual especialidade ou atendimento procura?">Saúde e clínicas</option>
+                <option data-placeholder="Qual curso, aula ou formação procura?">Educação</option><option data-placeholder="Busca compra, venda, locação ou avaliação de imóvel?">Imobiliário</option>
+                <option data-placeholder="Qual veículo, manutenção ou serviço automotivo procura?">Automotivo e oficinas</option><option data-placeholder="Qual produto ou atendimento para seu pet procura?">Pet shops e veterinária</option>
+                <option data-placeholder="Qual atividade, modalidade ou plano procura?">Academias e esportes</option><option data-placeholder="Qual serviço profissional ou especialidade procura?">Serviços profissionais</option>
+                <option data-placeholder="Qual sistema, automação ou solução procura?">Tecnologia</option><option data-placeholder="Descreva o produto ou serviço de interesse.">Outro segmento</option>
               </select>
               <div class="grid">
                 <div><label>Cidade</label><input name="city" maxlength="120"></div>
                 <div><label>Estado</label><input name="state" maxlength="80"></div>
               </div>
-              <label>Produto, serviço ou necessidade de interesse</label><textarea name="need" maxlength="3000" rows="4" placeholder="Descreva o que procura ou precisa."></textarea>
+              <label>Produto, serviço ou necessidade de interesse</label><textarea id="business-need" name="need" maxlength="3000" rows="4" placeholder="Selecione um segmento para orientar sua resposta."></textarea>
+              <script>document.querySelector("#prospeccao-empresarial select[name=segment]").addEventListener("change",function(){const o=this.options[this.selectedIndex];document.getElementById("business-need").placeholder=o.getAttribute("data-placeholder")||"Descreva o produto ou serviço de interesse.";});</script>
               <label class="consent"><input type="checkbox" name="consent_contact" value="yes" required> Autorizo o contato da equipe para tratar desta solicitação.</label>
               <label class="consent"><input type="checkbox" name="consent_share" value="yes"> Autorizo o compartilhamento dos meus dados com parceiros envolvidos nesta solicitação.</label>
               <button class="btn btn-primary">Enviar interesse empresarial</button>
