@@ -5,6 +5,7 @@ conversas e filas como pendentes até a integração oficial e os consentimentos
 específicos serem validados.
 """
 import json
+import html
 from datetime import datetime
 from flask import request, redirect, url_for, abort, flash
 from sqlalchemy import or_
@@ -87,7 +88,7 @@ def register_messaging_center(app, db, Lead, User, current_user, current_company
             allowed_ids = [row.id for row in visible_leads_query(actor).with_entities(Lead.id).all()]
             events = MessagingEvent.query.filter(
                 MessagingEvent.company_id == company_id,
-                MessagingEvent.lead_id.in_(allowed_ids) if allowed_ids else db.false()
+                MessagingEvent.lead_id.in_(allowed_ids) if allowed_ids else (Lead.id == -1)
             ).order_by(MessagingEvent.created_at.desc()).limit(40).all()
             conversations = MessagingConversation.query.filter(
                 MessagingConversation.company_id == company_id,
@@ -111,10 +112,10 @@ def register_messaging_center(app, db, Lead, User, current_user, current_company
         for item in events:
             lead_name = item.lead.name if item.lead else "Lead"
             event_rows += (
-                "<tr><td>" + str(item.id) + "</td><td>" + clean_text(lead_name, 120)
-                + "</td><td>" + CHANNEL_LABELS.get(item.channel, item.channel)
-                + "</td><td>" + clean_text(item.status, 60)
-                + "</td><td>" + clean_text(item.body, 180)
+                "<tr><td>" + str(item.id) + "</td><td>" + html.escape(clean_text(lead_name, 120))
+                + "</td><td>" + html.escape(CHANNEL_LABELS.get(item.channel, item.channel))
+                + "</td><td>" + html.escape(clean_text(item.status, 60))
+                + "</td><td>" + html.escape(clean_text(item.body, 180))
                 + "</td></tr>"
             )
         if not event_rows:
@@ -191,7 +192,7 @@ def register_messaging_center(app, db, Lead, User, current_user, current_company
                 '<label><input type="checkbox" name="' + channel.lower() + '_enabled" ' + checked + '> Preparar este canal para integração</label>'
                 '<label>Modelo de mensagem inicial (rascunho)</label>'
                 '<textarea name="' + channel.lower() + '_template" rows="4">'
-                + template.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                + html.escape(template, quote=True)
                 + '</textarea></div>'
             )
         content = """
