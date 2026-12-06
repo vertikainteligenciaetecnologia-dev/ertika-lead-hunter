@@ -44,10 +44,12 @@
 
 ## 5. Relatório diário
 - Primeira entrega em staging: geração e histórico de relatórios dentro do CRM, com resumo de leads, distribuição, contatos, campanhas e financeiro.
-- Existe endpoint interno protegido por token para futura geração automática e envio por SMTP; exige REPORT_JOB_TOKEN e variáveis REPORT_SMTP_* e REPORT_EMAIL_TO.
-- Disponibilizar o relatório dentro do CRM, com histórico consultável, e enviar também por e-mail para endereço configurado e autorizado.
+- Destinatário confirmado para o relatório: vertikainteligenciaetecnologia@gmail.com (configurado no ambiente de staging como REPORT_EMAIL_TO).
+- Existe endpoint interno protegido por token para geração automática e envio por SMTP; exige REPORT_JOB_TOKEN e variáveis REPORT_SMTP_HOST, REPORT_SMTP_PORT, REPORT_SMTP_USER, REPORT_SMTP_PASSWORD, REPORT_SMTP_FROM e REPORT_EMAIL_TO.
+- Envio diário pela manhã, no fuso America/Sao_Paulo; horário-alvo proposto: 08:00. O agendamento só deve ser ativado depois da configuração das credenciais SMTP e da validação de um envio de teste.
+- Disponibilizar o relatório dentro do CRM, com histórico consultável, e enviar também por e-mail para o endereço confirmado acima.
 - O resumo financeiro deve refletir dados e prévias; nunca aprovar ou confirmar fechamento automaticamente.
-- Horário exato, destinatário e credenciais de e-mail deverão ser definidos antes de ativar o agendamento. Não ativar agora nenhum cron ou rotina diária.
+- Não armazenar senhas de e-mail no código nem no Git; credenciais devem ser configuradas como variáveis secretas no serviço de staging.
 
 ## 6. Perfis e isolamento
 - MASTER: visão global, administração de empresas, regras, relatórios e aprovações financeiras.
@@ -60,7 +62,7 @@
 2. Financeiro com pré-fechamento, memória de cálculo e aprovação MASTER — primeira implementação enviada ao staging; aprovação só altera o estado do demonstrativo e não executa pagamentos.
 3. Marketing e gestão de tráfego — painel inicial enviado ao staging; métricas externas ainda dependem de integração oficial autorizada.
 4. Segundo cérebro com níveis de privacidade e compartilhamento explícito — primeira estrutura enviada ao staging; integração de e-mail ainda depende de autorização.
-5. Relatórios diários no CRM e preparação do envio por e-mail — endpoint protegido criado; cron, destinatário e SMTP ainda não configurados nem ativados.
+5. Relatórios diários no CRM e preparação do envio por e-mail — endpoint protegido criado; destinatário confirmado e configurado no staging; credenciais SMTP e agendamento ainda pendentes.
 
 ## 8. Critérios de aceite
 - Testar cada perfil e pelo menos duas empresas distintas para comprovar isolamento.
