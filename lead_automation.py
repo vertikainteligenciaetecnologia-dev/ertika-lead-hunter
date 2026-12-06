@@ -63,6 +63,8 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
         state_data = read_state(campaign)
         if profile.get("kind") != "VH_AUTO_CAPTURE":
             return {"ok": False, "message": "Tipo de campanha inválido."}
+        if state_data.get("paused"):
+            return {"ok": False, "message": "Captação pausada. Retome a campanha para executar."}
         if state_data.get("requires_opt_in"):
             return {"ok": False, "message": "Esta campanha depende de formulário e consentimento."}
         target = int(profile.get("target_count", 0))
@@ -228,6 +230,8 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                     "pages": 0,
                     "last_error": None,
                     "requires_opt_in": is_consumer_finance,
+                    "paused": False,
+                    "retry_available": False,
                 }, ensure_ascii=False),
                 created_by=actor.id,
                 created_at=utc_now(),
@@ -276,7 +280,8 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
             pct = min(100, int(count * 100 / target)) if target else 0
             pages_done = int(state_data.get("pages", 0))
             requires_opt_in = bool(state_data.get("requires_opt_in"))
-            can_run = count < target and not requires_opt_in and (pages_done == 0 or bool(state_data.get("next_page_token")) or bool(state_data.get("retry_available")))
+            paused = bool(state_data.get("paused"))
+            can_run = count < target and not paused and not requires_opt_in and (pages_done == 0 or bool(state_data.get("next_page_token")) or bool(state_data.get("retry_available")))
             if requires_opt_in:
                 action_html = (
                     "<p class='flash warning'>Este nicho exige captação de pessoas interessadas por formulário ou campanha com consentimento. "
@@ -322,6 +327,16 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
               <tbody>{rows}</tbody></table>
             </div>
             """.format(rows=lead_rows or "<tr><td colspan='5'>Nenhum lead captado neste funil ainda.</td></tr>")
+            pause_form = """
+            <form method="post" action="{pause_url}" style="margin:12px 0">
+              {csrf}
+              <button class="btn btn-light" type="submit">{pause_label}</button>
+            </form>
+            """.format(
+                pause_url=url_for("toggle_master_lead_automation", campaign_id=selected.id),
+                csrf=__import__("main").csrf_field(),
+                pause_label="Retomar captação" if paused else "Pausar captação"
+            )
             detail = """
             <div class="panel">
               <h3>{name}</h3>
@@ -333,6 +348,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
               <p class="muted">Fonte: {source} · Páginas consultadas: {pages}</p>
               {error}
               {action}
+              {pause_form}
               <p class="muted">Dados empresariais públicos não significam consentimento para marketing. Verifique a base legal antes de qualquer abordagem e não use disparos indiscriminados.</p>
             </div>
             """.format(
@@ -399,6 +415,35 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
         )
         content = form + detail + "<h3>Funis de captação existentes</h3>" + (cards or "<p class='muted'>Nenhuma captação criada ainda.</p>")
         return page("Captação automática", content, actor)
+
+    @app.route("/master/captacao-automatica/<int:campaign_id>/pausar", methods=["POST"])
+    @roles_required(ROLE_MASTER)
+    def toggle_master_lead_automation(campaign_id):
+        campaign = db.session.get(Campaign, campaign_id)
+        if not campaign:
+            abort(404)
+        profile = {}
+        try:
+            profile = json.loads(campaign.target_profile or "{}")
+        except (ValueError, TypeError):
+            pass
+        if profile.get("kind") != "VH_AUTO_CAPTURE":
+            abort(404)
+        state_data = read_state(campaign)
+        state_data["paused"] = not bool(state_data.get("paused"))
+        if state_data["paused"]:
+            campaign.status = "Pausada"
+            message = "Captação pausada."
+        else:
+            campaign.status = "Em andamento"
+            message = "Captação retomada."
+        campaign.qualification_questions = json.dumps(state_data, ensure_ascii=False)
+        campaign.updated_at = utc_now()
+        audit("CAPTACAO_AUTOMATICA_PAUSADA" if state_data["paused"] else "CAPTACAO_AUTOMATICA_RETOMADA",
+              message, company_id=None, user_id=current_user().id)
+        db.session.commit()
+        flash(message, "success")
+        return redirect(url_for("master_lead_automation", campaign_id=campaign_id))
 
     @app.route("/master/captacao-automatica/<int:campaign_id>/executar", methods=["POST"])
     @roles_required(ROLE_MASTER)
