@@ -6078,13 +6078,15 @@ def toggle_campaign(campaign_id):
 # ------------------------------------------------------------
 
 @app.route("/central-atendimento")
-@login_required
 @roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
 def messaging_center():
     user = current_user()
     query = MessageQueue.query.join(Lead, MessageQueue.lead_id == Lead.id)
     if user.role != ROLE_MASTER:
-        query = query.filter(MessageQueue.company_id == user.company_id)
+        query = query.filter(or_(
+            MessageQueue.company_id == user.company_id,
+            Lead.company_id == user.company_id
+        ))
     if user.role == ROLE_COLLABORATOR:
         query = query.filter(Lead.assigned_user_id == user.id)
     rows = query.order_by(MessageQueue.created_at.desc()).limit(200).all()
@@ -6109,7 +6111,7 @@ def messaging_center():
     <div class="panel" style="margin-top:18px">
       <h3>Fila de atendimento</h3>
       <p class="muted">Esta tela registra o canal, a autorização e o motivo de cada próximo passo. Nenhuma mensagem é disparada automaticamente nesta etapa.</p>
-      <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Contato</th><th>Canal</th><th>Status</th><th>Próximo passo / bloqueio</th><th>Recebido em</th><th>Destino</th></tr></thead><tbody>__ROWS__</tbody></table></div>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th>Contato</th><th>Canal</th><th>Status</th><th>Próximo passo / bloqueio</th><th>Recebido em</th><th>Destino</th></tr></thead><tbody>__ROWS__</tbody></table></div>
     </div>
     <div class="panel" style="margin-top:18px">
       <h3>Segurança dos envios</h3>
