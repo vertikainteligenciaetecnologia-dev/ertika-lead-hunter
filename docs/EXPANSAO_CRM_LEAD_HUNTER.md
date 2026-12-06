@@ -71,3 +71,17 @@
 - Testar cálculos financeiros com casos de teste e comprovar que pré-fechamento não muda para confirmado sem autorização MASTER.
 - Testar histórico/auditoria, permissões de compartilhamento do segundo cérebro e relatório em CRM/e-mail.
 - Nenhuma alteração será promovida a produção sem revisão e autorização expressa da usuária.
+
+
+## 9. Portal por perfil, jornada e indicadores — atualização em 06/12/2026
+- Padronização do menu em grupos recolhíveis e atalhos em cards para MASTER, COMPANY_ADMIN e COLLABORATOR; o conteúdo e as permissões continuam separados por perfil.
+- Layout responsivo ampliado para ocupar o espaço disponível, com versão mobile ajustada.
+- COLLABORATOR: acesso visível ao controle de ponto (entrada, início do almoço, retorno e saída), indicadores, Segundo Cérebro, agenda e carteira de leads. O controle de ponto já existia no módulo `team_operations.py`; a navegação e os atalhos foram reforçados.
+- COMPANY_ADMIN: painel com cards para equipe, controle de ponto, vendas, acompanhamento de acessos/tempo estimado de sessão, indicadores, Segundo Cérebro e marketing.
+- MASTER: atalhos também para equipe, jornada, acessos, indicadores e vendas.
+- Nova tela de indicadores `/indicadores` com gráfico de pizza e funil separado, limitada aos leads que cada perfil pode consultar.
+- Nova tela `/equipe/acessos` para MASTER e COMPANY_ADMIN, mostrando status online, último login, última atividade e estimativa de duração da sessão, baseada no último sinal de atividade.
+- Segundo Cérebro: formulário interno disponível aos três perfis. MASTER pode registrar conhecimento global ou por empresa; COMPANY_ADMIN e COLLABORATOR registram conhecimento da própria empresa, com níveis de privacidade compatíveis com o perfil. Removida a mensagem de integração de e-mail que dava a impressão de que era necessário conectar uma ferramenta para usar a base interna.
+- Pré-fechamento: corrigido erro de renderização causado por variável CSRF ausente no template.
+- Acesso a e-mail continua separado e não está habilitado sem autorização explícita.
+- Estas alterações estão sendo validadas em staging. Não promover para produção sem teste funcional dos três perfis e autorização da usuária.
