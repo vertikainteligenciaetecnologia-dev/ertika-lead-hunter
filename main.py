@@ -9572,6 +9572,11 @@ WHATSAPP_SEND_WELCOME = register_whatsapp_cloud(
     clean_text, normalize_phone, utc_now, logger
 )
 
+from meta_messaging import register_meta_messaging
+register_meta_messaging(
+    app, db, Lead, MessageQueue, clean_text, utc_now, logger
+)
+
 from team_operations import register_team_operations
 TEAM_MODELS = register_team_operations(
     app, db, User, Lead, ContactLog, Company, current_user, current_company,
