@@ -182,7 +182,7 @@ def register_intent_capture(app, db, Campaign, Lead, current_user, page,
                     html.escape(lead.source or "—"),html.escape(lead.status or "Novo"))
             detail="""
             <div class="panel"><h3>{name}</h3><p>Recebidos: <b>{count}</b> / {target} · Duplicados: {dupes} · Sem consentimento: {no}</p>
-            <p class="muted">Fonte prevista: {provider}. A conexão real depende de credenciais oficiais e autorização da plataforma.</p>
+            <p class="muted">Fonte prevista: {provider}. Este funil não pesquisa pessoas automaticamente. Recebe leads por formulário com consentimento, importação CSV autorizada ou webhook autenticado. Meta Lead Ads exige conexão oficial e autorização da conta; LinkedIn e TikTok ainda não têm conector nativo ativado.</p>
             {integration_links}
             <div class="table-wrap"><table><thead><tr><th>Nome</th><th>Contato</th><th>Origem</th><th>Status</th></tr></thead><tbody>{rows}</tbody></table></div></div>
             """.format(name=html.escape(chosen.name),count=int(p.get("captured_count",0)),
