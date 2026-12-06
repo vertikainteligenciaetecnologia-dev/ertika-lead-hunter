@@ -1514,9 +1514,6 @@ def page(title, content, user=None):
 
 @app.route("/")
 def landing():
-    active_campaigns = Campaign.query.filter_by(status="Ativa").order_by(
-        Campaign.created_at.desc()
-    ).limit(50).all()
     return render_template_string(
         """
         <!doctype html>
@@ -1525,7 +1522,17 @@ def landing():
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1">
           <title>Vértika Lead Hunter</title>
-          <style>{{ style|safe }}</style>
+          <style>{{ style|safe }}
+            .form-intro{max-width:760px;margin:0 auto 22px;text-align:center}
+            .form-panel{max-width:900px;margin:0 auto}
+            .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+            .form-field{margin-bottom:14px}
+            .form-field label{display:block;font-weight:700;margin-bottom:6px}
+            .form-field input,.form-field select,.form-field textarea{width:100%;box-sizing:border-box}
+            .conditional{display:none;border:1px solid #d8e2ee;border-radius:12px;padding:16px;margin:12px 0;background:rgba(30,90,150,.04)}
+            .conditional.visible{display:block}
+            .required-note{font-size:12px;color:#718096}
+          </style>
         </head>
         <body>
           <header class="topbar">
@@ -1539,41 +1546,18 @@ def landing():
           </header>
 
           <section class="hero">
-            <h1>Oportunidades organizadas. Negócios mais inteligentes.</h1>
-            <p>
-              Uma plataforma para receber manifestações de interesse,
-              organizar oportunidades comerciais e acompanhar cada etapa
-              do atendimento com transparência e segurança.
-            </p>
-            <a class="btn btn-gold" href="#campanhas">
-              Ver campanhas e serviços
-            </a>
-          </section>
-
-          <section class="public-section" id="campanhas">
-            <div class="panel">
-              <h2>Escolha o serviço ou assunto de seu interesse</h2>
-              <p class="muted">Cada empresa pode divulgar campanhas próprias, com formulário e perguntas adequadas ao segmento.</p>
-              {% for campaign in active_campaigns %}
-                <div style="border:1px solid #e3e9f1;border-radius:12px;padding:15px;margin:10px 0">
-                  <div style="font-size:12px;color:#1677d2;font-weight:800">{{ campaign.segment }}</div>
-                  <h3 style="margin:6px 0">{{ campaign.offer }}</h3>
-                  <p class="muted">{{ campaign.description or campaign.name }}</p>
-                  <a class="btn btn-primary" href="{{ url_for('public_campaign_capture', campaign_id=campaign.id) }}">Tenho interesse</a>
-                </div>
-              {% else %}
-                <p class="muted">No momento não há campanhas públicas ativas. Você ainda pode usar o formulário exclusivo de juros e financiamentos abaixo.</p>
-              {% endfor %}
-            </div>
+            <h1>Conectamos pessoas às oportunidades certas.</h1>
+            <p>Preencha o formulário e indique o assunto ou segmento do seu interesse. Nossa equipe organizará sua solicitação para o atendimento adequado.</p>
+            <a class="btn btn-gold" href="#cadastro">Preencher formulário</a>
           </section>
 
           <section class="public-section" id="cadastro">
-            <div class="panel">
-              <h2>Formulário exclusivo — juros e financiamentos</h2>
-              <p class="muted">
-                Preencha seus dados para que a equipe possa entrar em contato.
-                O envio não garante aprovação de crédito ou redução de parcelas.
-              </p>
+            <div class="panel form-panel">
+              <div class="form-intro">
+                <h2>Formulário completo de interesse</h2>
+                <p class="muted">Um único cadastro para diferentes setores e modalidades. Selecione o assunto para abrir as opções correspondentes.</p>
+                <p class="required-note">* Campos obrigatórios</p>
+              </div>
 
               {% with messages = get_flashed_messages(with_categories=true) %}
                 {% for category, message in messages %}
@@ -1581,64 +1565,106 @@ def landing():
                 {% endfor %}
               {% endwith %}
 
-              <form method="post" action="{{ url_for('public_capture') }}">
+              <form method="post" action="{{ url_for('public_capture') }}" id="lead-form">
                 {{ csrf|safe }}
+                <div class="form-field">
+                  <label for="name">Nome completo *</label>
+                  <input id="name" name="name" maxlength="180" autocomplete="name" required>
+                </div>
 
-                <label>Nome completo *</label>
-                <input name="name" maxlength="180" required>
-
-                <div class="grid">
-                  <div>
-                    <label>Telefone com DDD *</label>
-                    <input name="phone" maxlength="30" required
-                           placeholder="(11) 99999-9999">
+                <div class="form-grid">
+                  <div class="form-field">
+                    <label for="phone">Telefone / WhatsApp com DDD *</label>
+                    <input id="phone" name="phone" maxlength="30" autocomplete="tel" placeholder="(11) 99999-9999" required>
                   </div>
-                  <div>
-                    <label>E-mail</label>
-                    <input name="email" type="email" maxlength="180">
+                  <div class="form-field">
+                    <label for="email">E-mail</label>
+                    <input id="email" name="email" type="email" maxlength="180" autocomplete="email">
                   </div>
                 </div>
 
-                <div class="grid">
-                  <div>
-                    <label>Modalidade de interesse *</label>
-                    <select name="modality" required>
-                      <option value="">Selecione</option>
-                      {% for item in modalities %}
-                        <option value="{{ item }}">{{ item }}</option>
-                      {% endfor %}
+                <div class="form-field">
+                  <label for="interest_type">Qual assunto você procura? *</label>
+                  <select id="interest_type" name="interest_type" required>
+                    <option value="">Selecione uma opção</option>
+                    <option value="segmento">Quero atendimento de um setor / serviço</option>
+                    <option value="juros">Redução de juros / revisão de contrato</option>
+                  </select>
+                </div>
+
+                <div id="segment-fields" class="conditional">
+                  <div class="form-field">
+                    <label for="segment">Qual é o setor ou segmento? *</label>
+                    <select id="segment" name="segment">
+                      <option value="">Selecione o segmento</option>
+                      <option>Restaurantes</option>
+                      <option>Bares e lanchonetes</option>
+                      <option>Mercados e mercearias</option>
+                      <option>Padarias e cafeterias</option>
+                      <option>Salões de beleza e barbearias</option>
+                      <option>Estética e bem-estar</option>
+                      <option>Pet shops e serviços veterinários</option>
+                      <option>Clínicas e consultórios</option>
+                      <option>Academias e atividades físicas</option>
+                      <option>Lojas e comércio em geral</option>
+                      <option>Oficinas e serviços automotivos</option>
+                      <option>Imobiliárias e corretores</option>
+                      <option>Construção, reformas e manutenção</option>
+                      <option>Educação e cursos</option>
+                      <option>Turismo, hotéis e eventos</option>
+                      <option>Serviços profissionais</option>
+                      <option>Indústria e distribuição</option>
+                      <option>Transporte e logística</option>
+                      <option>Outro setor</option>
                     </select>
                   </div>
-                  <div>
-                    <label>Estado</label>
-                    <input name="state" maxlength="80">
+                  <div class="form-field">
+                    <label for="segment_detail">Qual produto ou serviço procura?</label>
+                    <input id="segment_detail" name="segment_detail" maxlength="180" placeholder="Ex.: clientes para delivery, consultas, matrículas...">
                   </div>
                 </div>
 
-                <label>Cidade</label>
-                <input name="city" maxlength="120">
+                <div id="finance-fields" class="conditional">
+                  <div class="form-field">
+                    <label for="modality">Qual é a modalidade do contrato? *</label>
+                    <select id="modality" name="modality">
+                      <option value="">Selecione a modalidade</option>
+                      <option>Financiamento de veículo / carro</option>
+                      <option>Financiamento de imóvel / casa</option>
+                      <option>Empréstimo pessoal</option>
+                      <option>Crédito consignado</option>
+                      <option>Empréstimo ou financiamento empresarial</option>
+                      <option>Cartão de crédito</option>
+                      <option>Outro tipo de contrato</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label for="finance_detail">Conte um pouco mais (opcional)</label>
+                    <textarea id="finance_detail" name="finance_detail" rows="3" maxlength="1000" placeholder="Se desejar, informe sua dúvida ou necessidade."></textarea>
+                  </div>
+                </div>
+
+                <div class="form-grid">
+                  <div class="form-field">
+                    <label for="state">Estado</label>
+                    <input id="state" name="state" maxlength="80" autocomplete="address-level1">
+                  </div>
+                  <div class="form-field">
+                    <label for="city">Cidade</label>
+                    <input id="city" name="city" maxlength="120" autocomplete="address-level2">
+                  </div>
+                </div>
 
                 <label class="consent">
                   <input type="checkbox" name="consent_contact" value="yes" required>
-                  <span>
-                    Autorizo a Vértika e a empresa responsável pelo atendimento
-                    a utilizar meus dados para entrar em contato sobre esta
-                    solicitação. *
-                  </span>
+                  <span>Autorizo a Vértika e a empresa responsável pelo atendimento a utilizar meus dados para entrar em contato sobre esta solicitação. *</span>
                 </label>
-
                 <label class="consent">
                   <input type="checkbox" name="consent_share" value="yes">
-                  <span>
-                    Autorizo separadamente o compartilhamento dos meus dados
-                    com empresas parceiras para atendimento desta solicitação.
-                    Sei que esta autorização é opcional.
-                  </span>
+                  <span>Autorizo separadamente o compartilhamento dos meus dados com empresas parceiras para atendimento desta solicitação. Esta autorização é opcional.</span>
                 </label>
 
-                <button class="btn btn-primary" type="submit">
-                  Enviar solicitação
-                </button>
+                <button class="btn btn-primary" type="submit">Enviar solicitação</button>
               </form>
             </div>
           </section>
@@ -1646,13 +1672,32 @@ def landing():
           <footer style="text-align:center;padding:25px;color:#718096;font-size:12px">
             Vértika Lead Hunter · Tratamento de dados conforme a LGPD
           </footer>
+          <script>
+            (function(){
+              const type = document.getElementById('interest_type');
+              const segmentBox = document.getElementById('segment-fields');
+              const financeBox = document.getElementById('finance-fields');
+              const segment = document.getElementById('segment');
+              const modality = document.getElementById('modality');
+              function updateFields(){
+                const isFinance = type.value === 'juros';
+                const isSegment = type.value === 'segmento';
+                segmentBox.classList.toggle('visible', isSegment);
+                financeBox.classList.toggle('visible', isFinance);
+                segment.required = isSegment;
+                modality.required = isFinance;
+                if(!isSegment) segment.value = '';
+                if(!isFinance) modality.value = '';
+              }
+              type.addEventListener('change', updateFields);
+              updateFields();
+            })();
+          </script>
         </body>
         </html>
         """,
         style=STYLE,
-        csrf=csrf_field(),
-        modalities=MODALITIES,
-        active_campaigns=active_campaigns
+        csrf=csrf_field()
     )
 
 
@@ -1840,7 +1885,11 @@ def public_capture():
     name = clean_text(request.form.get("name"), 180)
     phone = normalize_phone(request.form.get("phone"))
     email = normalize_email(request.form.get("email"))
-    modality = clean_text(request.form.get("modality"), 100)
+    interest_type = clean_text(request.form.get("interest_type"), 30)
+    segment = clean_text(request.form.get("segment"), 120)
+    segment_detail = clean_text(request.form.get("segment_detail"), 180)
+    modality = clean_text(request.form.get("modality"), 120)
+    finance_detail = clean_text(request.form.get("finance_detail"), 1000)
     state = clean_text(request.form.get("state"), 80)
     city = clean_text(request.form.get("city"), 120)
 
@@ -1848,37 +1897,54 @@ def public_capture():
     consent_share = request.form.get("consent_share") == "yes"
 
     if not name or len(phone) < 10 or not consent_contact:
-        flash(
-            "Confira o nome, telefone e autorização de contato.",
-            "warning"
-        )
+        flash("Confira o nome, telefone e autorização de contato.", "warning")
         return redirect(url_for("landing") + "#cadastro")
 
-    if modality not in MODALITIES:
-        flash("Selecione uma modalidade válida.", "warning")
+    if interest_type == "juros":
+        if modality not in [
+            "Financiamento de veículo / carro",
+            "Financiamento de imóvel / casa",
+            "Empréstimo pessoal",
+            "Crédito consignado",
+            "Empréstimo ou financiamento empresarial",
+            "Cartão de crédito",
+            "Outro tipo de contrato"
+        ]:
+            flash("Selecione uma modalidade válida para redução de juros.", "warning")
+            return redirect(url_for("landing") + "#cadastro")
+        lead_modality = "Redução de juros — " + modality
+        if finance_detail:
+            lead_modality += " | " + finance_detail
+    elif interest_type == "segmento":
+        allowed_segments = [
+            "Restaurantes", "Bares e lanchonetes", "Mercados e mercearias",
+            "Padarias e cafeterias", "Salões de beleza e barbearias",
+            "Estética e bem-estar", "Pet shops e serviços veterinários",
+            "Clínicas e consultórios", "Academias e atividades físicas",
+            "Lojas e comércio em geral", "Oficinas e serviços automotivos",
+            "Imobiliárias e corretores", "Construção, reformas e manutenção",
+            "Educação e cursos", "Turismo, hotéis e eventos",
+            "Serviços profissionais", "Indústria e distribuição",
+            "Transporte e logística", "Outro setor"
+        ]
+        if segment not in allowed_segments:
+            flash("Selecione um setor válido.", "warning")
+            return redirect(url_for("landing") + "#cadastro")
+        lead_modality = "Leads — " + segment
+        if segment_detail:
+            lead_modality += " | " + segment_detail
+    else:
+        flash("Selecione o assunto de seu interesse.", "warning")
         return redirect(url_for("landing") + "#cadastro")
 
-    consent_description = (
-        "Autorização para contato sobre a solicitação."
-    )
-
+    consent_description = "Autorização para contato sobre a solicitação."
     if consent_share:
-        consent_description += (
-            " Autorização separada para compartilhamento "
-            "com empresas parceiras para esta finalidade."
-        )
+        consent_description += " Autorização separada para compartilhamento com empresas parceiras para esta finalidade."
 
     try:
-        # Evita criar oportunidades duplicadas quando a pessoa envia
-        # novamente o formulário. A resposta pública não revela se já
-        # existe um cadastro nem altera consentimentos anteriores.
         existing = Lead.query.filter_by(phone=phone).first()
         if existing:
-            flash(
-                "Solicitação recebida. A equipe poderá entrar em contato "
-                "conforme a autorização fornecida.",
-                "success"
-            )
+            flash("Solicitação recebida. A equipe poderá entrar em contato conforme a autorização fornecida.", "success")
             return redirect(url_for("landing") + "#cadastro")
 
         lead = Lead(
@@ -1887,7 +1953,7 @@ def public_capture():
             name=name,
             phone=phone,
             email=email or None,
-            modality=modality,
+            modality=lead_modality[:500],
             state=state or None,
             city=city or None,
             status="Novo",
@@ -1902,27 +1968,19 @@ def public_capture():
 
         db.session.add(lead)
         db.session.flush()
-        distributed = (
+        if consent_share:
             distribute_one_lead(lead, actor_id=None)
-            if consent_share else False
-        )
 
         audit(
             "LEAD_CAPTURADO",
-            "Cadastro público recebido. Compartilhamento autorizado: "
+            "Cadastro público recebido. Tipo: " + interest_type
+            + ". Compartilhamento autorizado: "
             + ("sim" if consent_share else "não"),
             company_id=None,
             user_id=None
         )
-
         db.session.commit()
-
-        flash(
-            "Solicitação recebida. A equipe poderá entrar em contato "
-            "conforme a autorização fornecida.",
-            "success"
-        )
-
+        flash("Solicitação recebida. A equipe poderá entrar em contato conforme a autorização fornecida.", "success")
     except SQLAlchemyError:
         db.session.rollback()
         logger.exception("Erro ao receber cadastro público.")
