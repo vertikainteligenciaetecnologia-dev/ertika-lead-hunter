@@ -1113,7 +1113,7 @@ small, .muted { color: var(--muted); }
 .main {
     flex: 1 1 auto;
     min-width: 0;
-    width: calc(100% - 248px);
+    width: auto;
     max-width: none;
     padding: 32px clamp(20px, 3vw, 52px);
 }
@@ -1449,7 +1449,7 @@ th {
         white-space: normal;
         font-size: 12px;
     }
-    .main { padding: 18px 14px; }
+    .main { width: auto; padding: 18px 14px; }
     .master-shortcuts { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
     .master-shortcut { min-height: 82px; padding: 12px; gap: 9px; }
     .master-shortcut-icon { width: 36px; height: 36px; flex-basis: 36px; font-size: 17px; }
@@ -6255,10 +6255,18 @@ def second_brain():
     if actor.role == ROLE_MASTER:
         entries = base.order_by(SecondBrainEntry.created_at.desc()).limit(500).all()
     else:
-        base = base.filter(SecondBrainEntry.company_id == actor.company_id)
+        if actor.role == ROLE_ADMIN:
+            base = base.filter(or_(
+                SecondBrainEntry.company_id == actor.company_id,
+                SecondBrainEntry.company_id.is_(None)
+            ))
+        else:
+            base = base.filter(SecondBrainEntry.company_id == actor.company_id)
         candidates = base.order_by(SecondBrainEntry.created_at.desc()).limit(1000).all()
         entries = []
         for item in candidates:
+            if item.company_id is None and item.visibility != "ADMINS":
+                continue
             visible = item.created_by == actor.id or item.visibility == "TEAM"
             if item.visibility == "ADMINS" and actor.role == ROLE_ADMIN:
                 visible = True
