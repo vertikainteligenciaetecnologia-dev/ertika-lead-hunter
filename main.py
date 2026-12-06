@@ -1938,6 +1938,27 @@ def public_capture():
     if consent_share:
         consent_description += " Autorização separada para compartilhamento com empresas parceiras para esta finalidade."
 
+    # Qualificação inicial explicável, baseada na completude do cadastro.
+    # Não representa probabilidade garantida de contratação.
+    quality_score = 30
+    quality_reasons = ["Consentimento de contato registrado"]
+    if len(phone) >= 10:
+        quality_score += 20
+        quality_reasons.append("Telefone válido")
+    if email:
+        quality_score += 10
+        quality_reasons.append("E-mail informado")
+    if city or state:
+        quality_score += 10
+        quality_reasons.append("Localização informada")
+    if sector_detail or finance_detail:
+        quality_score += 20
+        quality_reasons.append("Detalhes da necessidade informados")
+    if interest_type:
+        quality_score += 10
+        quality_reasons.append("Nicho ou interesse identificado")
+    quality_score = min(100, quality_score)
+
     try:
         existing = Lead.query.filter_by(phone=phone).first()
         if existing:
@@ -1951,6 +1972,18 @@ def public_capture():
             phone=phone,
             email=email or None,
             modality=lead_modality[:500],
+            vertical=interest_type,
+            qualification_data=json.dumps({
+                "interest_type": interest_type,
+                "sector_detail": sector_detail,
+                "finance_institution": financial_institution,
+                "installment_amount": installment_amount,
+                "remaining_balance": remaining_balance,
+                "finance_detail": finance_detail,
+                "quality_reasons": quality_reasons,
+                "consent_share": consent_share
+            }, ensure_ascii=False)[:10000],
+            quality_score=quality_score,
             state=state or None,
             city=city or None,
             status="Novo",
