@@ -1384,6 +1384,9 @@ def navigation_items(user):
             ("Usuários", "users"),
             ("Contratos", "contracts"),
             ("Financeiro", "finance"),
+            ("Lançamentos financeiros", "financial_entries"),
+            ("Pré-fechamento mensal", "financial_closing"),
+            ("Marketing e tráfego", "marketing_dashboard"),
             ("Distribuição", "routing"),
             ("Campanhas", "campaigns"),
             ("Captação automática", "master_lead_automation"),
@@ -1399,7 +1402,10 @@ def navigation_items(user):
             ("Campanhas", "campaigns"),
             ("Equipe", "users"),
             ("Contratos", "contracts"),
-            ("Financeiro", "finance")
+            ("Financeiro", "finance"),
+            ("Lançamentos financeiros", "financial_entries"),
+            ("Pré-fechamento mensal", "financial_closing"),
+            ("Marketing e tráfego", "marketing_dashboard")
         ]
 
     return items
