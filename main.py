@@ -6074,60 +6074,6 @@ def toggle_campaign(campaign_id):
 
 
 # ------------------------------------------------------------
-# CENTRAL DE ATENDIMENTO — FILA SEGURA DE MENSAGENS
-# ------------------------------------------------------------
-
-@app.route("/central-atendimento")
-@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
-def messaging_center():
-    user = current_user()
-    query = MessageQueue.query.join(Lead, MessageQueue.lead_id == Lead.id)
-    if user.role != ROLE_MASTER:
-        query = query.filter(or_(
-            MessageQueue.company_id == user.company_id,
-            Lead.company_id == user.company_id
-        ))
-    if user.role == ROLE_COLLABORATOR:
-        query = query.filter(Lead.assigned_user_id == user.id)
-    rows = query.order_by(MessageQueue.created_at.desc()).limit(200).all()
-    rendered_rows = []
-    for item in rows:
-        lead = item.lead
-        rendered_rows.append(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
-                html.escape(lead.name or "-"), html.escape(item.channel or "-"),
-                html.escape(item.status or "-"), html.escape(item.reason or "-"),
-                html.escape(format_local_datetime(item.created_at)),
-                html.escape(item.recipient or "Aguardando identificador")
-            )
-        )
-    table_rows = "".join(rendered_rows) or '<tr><td colspan="6">Nenhuma mensagem na fila ainda.</td></tr>'
-    content = """
-    <div class="grid">
-      <div class="card"><h3>WhatsApp Business</h3><p>Fila preparada com opt-in específico. Envio real bloqueado até conexão oficial e validação.</p><span class="badge">Não conectado</span></div>
-      <div class="card"><h3>Instagram</h3><p>Respostas somente após a pessoa iniciar a conversa e dentro da janela permitida.</p><span class="badge">Aguardando autorização</span></div>
-      <div class="card"><h3>Facebook Messenger</h3><p>Lead Ads são capturados separadamente; o formulário não autoriza iniciar uma conversa privada.</p><span class="badge">Aguardando autorização</span></div>
-    </div>
-    <div class="panel" style="margin-top:18px">
-      <h3>Fila de atendimento</h3>
-      <p class="muted">Esta tela registra o canal, a autorização e o motivo de cada próximo passo. Nenhuma mensagem é disparada automaticamente nesta etapa.</p>
-      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th>Contato</th><th>Canal</th><th>Status</th><th>Próximo passo / bloqueio</th><th>Recebido em</th><th>Destino</th></tr></thead><tbody>__ROWS__</tbody></table></div>
-    </div>
-    <div class="panel" style="margin-top:18px">
-      <h3>Segurança dos envios</h3>
-      <p>Os envios estão desativados. A ativação exige conexão oficial da Meta, permissões aprovadas, modelos de WhatsApp quando aplicável, consentimentos e teste acompanhado. Não use WhatsApp Web ou automação de sessão pessoal.</p>
-    </div>
-    """.replace("__ROWS__", table_rows)
-    if user.role in (ROLE_MASTER, ROLE_ADMIN):
-        content += (
-            '<div class="panel" style="margin-top:18px">'
-            '<h3>Configurar canais e modelos</h3>'
-            '<p>Prepare os canais e edite os textos de atendimento. O envio continuará bloqueado até a integração oficial e a validação das autorizações.</p>'
-            '<a class="btn btn-primary" href="' + url_for("messaging_settings") + '">Abrir configurações</a>'
-            '</div>'
-        )
-    return page("Central de Atendimento", content, user)
-
 # MARKETING — GESTÃO DE CAMPANHAS E TRÁFEGO
 # Métricas de mídia são informadas manualmente até haver integração
 # oficial e autorizada com as plataformas de anúncios.
