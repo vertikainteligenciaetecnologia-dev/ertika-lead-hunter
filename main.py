@@ -608,9 +608,14 @@ class RoutingRule(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(180), nullable=False)
     modality = db.Column(db.String(100))
+    vertical = db.Column(db.String(120))
     state = db.Column(db.String(80))
+    city = db.Column(db.String(120))
     company_id = db.Column(
         db.Integer, db.ForeignKey("companies.id"), nullable=False
+    )
+    assigned_user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=True
     )
     active = db.Column(db.Boolean, default=True)
     priority = db.Column(db.Integer, default=10)
@@ -4624,9 +4629,21 @@ def routing():
         company_id = safe_int(request.form.get("company_id"))
         modality = clean_text(request.form.get("modality"), 100)
         state = clean_text(request.form.get("state"), 80)
+        city = clean_text(request.form.get("city"), 120)
+        vertical = clean_text(request.form.get("vertical"), 120)
+        assigned_user_id = safe_int(request.form.get("assigned_user_id"))
         priority = safe_int(request.form.get("priority"), 10)
 
         company = db.session.get(Company, company_id) if company_id else None
+        assigned_user = (
+            User.query.filter_by(
+                id=assigned_user_id,
+                company_id=company_id,
+                role=ROLE_COLLABORATOR,
+                active=True
+            ).first()
+            if assigned_user_id and company_id else None
+        )
 
         if not name or not company or not company.active:
             flash("Informe uma regra e uma empresa ativa.", "warning")
@@ -4636,11 +4653,18 @@ def routing():
             flash("Modalidade inválida.", "warning")
             return redirect(url_for("routing"))
 
+        if assigned_user_id and not assigned_user:
+            flash("O responsável precisa ser colaborador ativo da empresa de destino.", "warning")
+            return redirect(url_for("routing"))
+
         rule = RoutingRule(
             name=name,
             modality=modality or None,
+            vertical=vertical or None,
             state=state or None,
+            city=city or None,
             company_id=company.id,
+            assigned_user_id=assigned_user.id if assigned_user else None,
             priority=max(1, min(priority, 1000)),
             active=True,
             created_at=utc_now()
@@ -4682,7 +4706,10 @@ def routing():
           <td>{name}</td>
           <td>{company}</td>
           <td>{modality}</td>
+          <td>{vertical}</td>
+          <td>{city}</td>
           <td>{state}</td>
+          <td>{responsible}</td>
           <td>{priority}</td>
           <td>{active}</td>
           <td>{action}</td>
@@ -4691,13 +4718,34 @@ def routing():
             name=html.escape(rule.name),
             company=html.escape(company.name if company else "-"),
             modality=html.escape(rule.modality or "Todas"),
+            vertical=html.escape(rule.vertical or "Todos"),
+            city=html.escape(rule.city or "Todas"),
             state=html.escape(rule.state or "Todos"),
+            responsible=html.escape(
+                db.session.get(User, rule.assigned_user_id).name
+                if rule.assigned_user_id and db.session.get(User, rule.assigned_user_id)
+                else "Fila da empresa"
+            ),
             priority=rule.priority,
             active="Ativa" if rule.active else "Inativa",
             action=action_html
         )
 
     companies_list = Company.query.filter_by(active=True).all()
+    collaborators_list = User.query.filter_by(
+        role=ROLE_COLLABORATOR,
+        active=True
+    ).order_by(User.name.asc()).all()
+
+    collaborator_options = "".join(
+        '<option value="{}">{}</option>'.format(
+            user.id,
+            html.escape(user.name + " — " + (
+                user.company.name if user.company else "Sem empresa"
+            ))
+        )
+        for user in collaborators_list
+    )
 
     company_options = "".join(
         '<option value="{}">{}</option>'.format(
@@ -4727,8 +4775,20 @@ def routing():
           {modalities}
         </select>
 
+        <label>Nicho / segmento (opcional)</label>
+        <input name="vertical" placeholder="Ex.: veículos, imobiliário, clínicas">
+
+        <label>Cidade (opcional)</label>
+        <input name="city" placeholder="Ex.: São Paulo">
+
         <label>Estado (opcional)</label>
         <input name="state" placeholder="Ex.: SP">
+
+        <label>Colaborador responsável (opcional)</label>
+        <select name="assigned_user_id">
+          <option value="">Fila da empresa / distribuição posterior</option>
+          {collaborators}
+        </select>
 
         <label>Prioridade — menor número tem preferência</label>
         <input type="number" name="priority" value="10" min="1" max="1000">
@@ -4745,7 +4805,8 @@ def routing():
         <table>
           <thead>
             <tr><th>Regra</th><th>Destino</th><th>Modalidade</th>
-            <th>Estado</th><th>Prioridade</th><th>Status</th><th>Ação</th></tr>
+            <th>Nicho</th><th>Cidade</th><th>Estado</th><th>Responsável</th>
+            <th>Prioridade</th><th>Status</th><th>Ação</th></tr>
           </thead>
           <tbody>{rows}</tbody>
         </table>
@@ -4768,6 +4829,7 @@ def routing():
     """.format(
         csrf=csrf_field(),
         companies=company_options,
+        collaborators=collaborator_options,
         modalities="".join(
             '<option value="{}">{}</option>'.format(
                 html.escape(m), html.escape(m)
@@ -4805,10 +4867,32 @@ def distribute_one_lead(lead, rules=None, actor_id=None):
             continue
 
         if rule.state and (
-            (lead.state or "").strip().lower()
-            != rule.state.strip().lower()
+            (lead.state or "").strip().casefold()
+            != rule.state.strip().casefold()
         ):
             continue
+
+        if rule.city and (
+            (lead.city or "").strip().casefold()
+            != rule.city.strip().casefold()
+        ):
+            continue
+
+        if rule.vertical and (
+            (lead.vertical or "").strip().casefold()
+            != rule.vertical.strip().casefold()
+        ):
+            continue
+
+        if rule.assigned_user_id:
+            target_user = User.query.filter_by(
+                id=rule.assigned_user_id,
+                company_id=company.id,
+                role=ROLE_COLLABORATOR,
+                active=True
+            ).first()
+            if not target_user:
+                continue
 
         month_start = utc_now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         current_count = RoutingLog.query.filter(
@@ -4820,6 +4904,9 @@ def distribute_one_lead(lead, rules=None, actor_id=None):
             continue
 
         lead.company_id = company.id
+        lead.assigned_user_id = (
+            target_user.id if rule.assigned_user_id else None
+        )
         lead.updated_at = utc_now()
 
         db.session.add(RoutingLog(
@@ -6040,6 +6127,11 @@ def add_missing_columns():
             "last_login": "DATETIME",
             "last_seen": "DATETIME",
             "must_change_password": "BOOLEAN DEFAULT FALSE"
+        },
+        "routing_rules": {
+            "vertical": "VARCHAR(120)",
+            "city": "VARCHAR(120)",
+            "assigned_user_id": "INTEGER"
         },
         "leads": {
             "city": "VARCHAR(120)",
