@@ -85,3 +85,45 @@
 - Pré-fechamento: corrigido erro de renderização causado por variável CSRF ausente no template.
 - Acesso a e-mail continua separado e não está habilitado sem autorização explícita.
 - Estas alterações estão sendo validadas em staging. Não promover para produção sem teste funcional dos três perfis e autorização da usuária.
+
+## 8. Central de Atendimento e Automação de Mensagens
+
+Objetivo: centralizar a comunicação da Vértika e das empresas atendidas, com roteamento por origem do lead e histórico auditável. A integração deve usar exclusivamente APIs oficiais da Meta; não automatizar WhatsApp Web, navegador, scraping, sessão pessoal ou qualquer método que contorne as regras da plataforma.
+
+### Canais e roteamento
+- WhatsApp Business Platform / Cloud API: enviar a primeira mensagem de atendimento quando houver telefone válido, consentimento específico para contato pelo WhatsApp e configuração oficial ativa. Fora da janela de atendimento, usar somente modelo aprovado pela Meta.
+- Instagram: integrar a conta profissional da Vértika por API oficial. Responder mensagens/conversas iniciadas pela própria pessoa dentro da janela permitida; não iniciar Direct para alguém apenas porque preencheu um formulário externo ou um Instant Form.
+- Facebook Messenger: integrar a Página Vértika por API oficial. Responder conversas iniciadas pela pessoa dentro da janela permitida; não presumir que o envio de um Lead Ad autoriza uma mensagem privada.
+- Meta Lead Ads: receber formulários de Facebook/Instagram por Webhooks de Lead Ads e Graph API, guardar origem, campanha, formulário e identificador externo, com deduplicação. A captura de Lead Ad não equivale a uma conversa de Messenger/Instagram.
+- Formulário próprio: guardar origem atribuída (site, Instagram, Facebook, WhatsApp, anúncio ou link), UTM/campanha e canal de contato autorizado. A origem de tráfego não cria, por si só, um identificador de conversa ou permissão para DM.
+
+### Consentimento, regras e segurança
+- Separar consentimento de contato geral, consentimento específico de WhatsApp e autorização opcional de compartilhamento com parceiros. Registrar texto, data/hora, origem e versão do consentimento.
+- Não enviar mensagem se o contato não tiver autorizado o canal utilizado, se não houver identificador válido ou se o canal não permitir iniciar a conversa.
+- Instagram/Messenger: respeitar a janela padrão de 24 horas após a pessoa iniciar a conversa; respeitar extensões e exceções somente quando a documentação vigente permitir. Não usar tags de mensagem para marketing fora da janela.
+- WhatsApp: respeitar opt-in, modelos aprovados e janela de atendimento da plataforma. Mensagens proativas fora da janela dependem de modelo aprovado e cobrança/condições aplicáveis.
+- Mensagens automáticas devem identificar a Vértika e informar que o primeiro atendimento é automatizado, com opção clara de falar com uma pessoa e de não receber novas mensagens.
+- Credenciais ficam somente em variáveis secretas do ambiente (nunca no Git, banco em texto puro, HTML ou logs). Tokens têm acesso mínimo necessário, rotação e monitoramento.
+- Isolamento multiempresa: MASTER gerencia conexão global e políticas; COMPANY_ADMIN só vê mensagens e leads da própria empresa; COLLABORATOR só vê conversas atribuídas/autorizadas. Registrar auditoria de acesso e envio.
+
+### Automação e acompanhamento
+- Ao entrar lead, classificar origem e canal disponível; validar consentimento; evitar duplicidade; montar mensagem inicial com nome, interesse e identificação da empresa; enfileirar e enviar apenas quando o canal estiver autorizado.
+- Se o canal original não permitir iniciar conversa, mostrar motivo e ação permitida (por exemplo: enviar WhatsApp com opt-in válido, aguardar a pessoa iniciar Direct/Messenger ou tarefa de retorno manual).
+- Painel com status: aguardando autorização, aguardando janela, pronto para envio, enviado, entregue (quando webhook confirmar), lido (quando disponível), respondido, falhou, cancelado e opt-out.
+- Registrar canal, lead, campanha/origem, texto/modelo, IDs externos, timestamps, tentativas, erro da API e usuário responsável. Nunca marcar como enviado sem confirmação da API.
+- Criar templates editáveis por canal e empresa, com variáveis seguras; modelos do WhatsApp precisam refletir o status de aprovação Meta. Permitir pausar automação por canal, campanha, empresa ou lead.
+- Conversas e respostas recebidas devem aparecer na Central de Atendimento; permitir atribuição a colaborador e transferência para atendimento humano.
+- Não ativar disparos em produção antes da conexão oficial, consentimentos e testes de ponta a ponta aprovados.
+
+### Configuração necessária antes de ativar
+- Meta App com produtos/permissões aprovados e Webhooks configurados.
+- Página Vértika e conta Instagram profissional autorizadas para os recursos de mensagens aplicáveis.
+- WhatsApp Business Account, número registrado na Cloud API, Phone Number ID, WABA ID, token de acesso e modelo de mensagem aprovado.
+- Segredos e IDs configurados no ambiente de staging; validação de webhook, assinatura, expiração/renovação de token e testes com contatos que deram consentimento.
+- Nenhum token ou senha deve ser enviado no chat.
+
+### Estado conhecido da conexão Vértika
+- A usuária consegue acessar o Facebook e a Página Vértika, mas a autorização Meta/Business ainda não foi concluída; houve bloqueio/erro na Central de Contas e links de configuração não abriram corretamente.
+- Não há confirmação de Meta App criado, token, WhatsApp Cloud API, número registrado na API, conta Instagram profissional ou permissões de mensagens aprovadas.
+- Portanto, o sistema pode receber a implementação e preparar a interface, mas o envio real permanece desativado até a conexão oficial e a autorização da usuária.
+
