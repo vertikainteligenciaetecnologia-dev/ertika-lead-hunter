@@ -6118,6 +6118,14 @@ def messaging_center():
       <p>Os envios estão desativados. A ativação exige conexão oficial da Meta, permissões aprovadas, modelos de WhatsApp quando aplicável, consentimentos e teste acompanhado. Não use WhatsApp Web ou automação de sessão pessoal.</p>
     </div>
     """.replace("__ROWS__", table_rows)
+    if user.role in (ROLE_MASTER, ROLE_ADMIN):
+        content += (
+            '<div class="panel" style="margin-top:18px">'
+            '<h3>Configurar canais e modelos</h3>'
+            '<p>Prepare os canais e edite os textos de atendimento. O envio continuará bloqueado até a integração oficial e a validação das autorizações.</p>'
+            '<a class="btn btn-primary" href="' + url_for("messaging_settings") + '">Abrir configurações</a>'
+            '</div>'
+        )
     return page("Central de Atendimento", content, user)
 
 # MARKETING — GESTÃO DE CAMPANHAS E TRÁFEGO
