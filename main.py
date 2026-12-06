@@ -9415,6 +9415,13 @@ register_capture_module(
     html, logger
 )
 
+from messaging_center import register_messaging_center
+MESSAGING_MODELS = register_messaging_center(
+    app, db, Lead, User, current_user, current_company, roles_required,
+    page, csrf_field, clean_text, utc_now, audit,
+    ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR
+)
+
 from team_operations import register_team_operations
 TEAM_MODELS = register_team_operations(
     app, db, User, Lead, ContactLog, Company, current_user, current_company,
