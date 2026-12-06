@@ -7,6 +7,7 @@ import re
 import urllib.parse
 import urllib.request
 import urllib.error
+import unicodedata
 
 USER_AGENT = "VertikaLeadHunter/1.0 (OpenStreetMap public-data integration)"
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
@@ -46,30 +47,74 @@ def _get_json(url, timeout=30):
     except (urllib.error.URLError, TimeoutError) as exc:
         raise RuntimeError("Não foi possível conectar ao serviço de mapas.") from exc
 
+def _fold(value):
+    value = unicodedata.normalize('NFKD', str(value or ''))
+    return ''.join(ch for ch in value if not unicodedata.combining(ch)).casefold().strip()
+
+# Coordenadas de referência para contingência quando os geocodificadores
+# públicos estiverem indisponíveis. A busca continua limitada ao raio definido.
+CITY_FALLBACKS = {
+    'sao paulo': (-23.5505, -46.6333),
+    'rio de janeiro': (-22.9068, -43.1729),
+    'belo horizonte': (-19.9167, -43.9345),
+    'brasilia': (-15.7939, -47.8828),
+    'curitiba': (-25.4284, -49.2733),
+    'porto alegre': (-30.0346, -51.2177),
+    'salvador': (-12.9777, -38.5016),
+    'recife': (-8.0476, -34.8770),
+    'fortaleza': (-3.7319, -38.5267),
+    'manaus': (-3.1190, -60.0217),
+    'belem': (-1.4558, -48.4902),
+    'goiania': (-16.6869, -49.2648),
+    'florianopolis': (-27.5954, -48.5480),
+    'vitoria': (-20.3155, -40.3128),
+    'natal': (-5.7793, -35.2009),
+    'joao pessoa': (-7.1195, -34.8450),
+    'maceio': (-9.6498, -35.7089),
+    'aracaju': (-10.9472, -37.0731),
+    'teresina': (-5.0892, -42.8016),
+    'campo grande': (-20.4697, -54.6201),
+    'cuiaba': (-15.6014, -56.0979),
+    'palmas': (-10.1840, -48.3336),
+    'boa vista': (2.8235, -60.6758),
+    'macapa': (0.0349, -51.0694),
+    'rio branco': (-9.9754, -67.8249),
+    'porto velho': (-8.7612, -63.9004),
+}
+
 def _geocode(city, state):
-    query = ", ".join(x for x in (city, state, "Brasil") if x)
-    url = NOMINATIM_URL + "?" + urllib.parse.urlencode({
-        "q": query, "format": "jsonv2", "limit": 1, "countrycodes": "br"
+    query = ', '.join(x for x in (city, state, 'Brasil') if x)
+    photon_url = PHOTON_URL + '?' + urllib.parse.urlencode({'q': query, 'limit': 1, 'lang': 'pt'})
+    try:
+        result = _get_json(photon_url, timeout=15)
+        features = result.get('features') or []
+        if features:
+            coordinates = features[0].get('geometry', {}).get('coordinates') or []
+            if len(coordinates) >= 2:
+                return float(coordinates[1]), float(coordinates[0])
+    except (RuntimeError, ValueError, TypeError, KeyError):
+        pass
+
+    url = NOMINATIM_URL + '?' + urllib.parse.urlencode({
+        'q': query, 'format': 'jsonv2', 'limit': 1, 'countrycodes': 'br'
     })
     try:
         rows = _get_json(url, timeout=15)
         if rows:
             row = rows[0]
-            return float(row["lat"]), float(row["lon"])
-    except RuntimeError:
+            return float(row['lat']), float(row['lon'])
+    except (RuntimeError, ValueError, TypeError, KeyError, IndexError):
         pass
 
-    photon_url = PHOTON_URL + "?" + urllib.parse.urlencode({"q": query, "limit": 1, "lang": "pt"})
-    try:
-        result = _get_json(photon_url, timeout=15)
-        features = result.get("features") or []
-        if features:
-            coordinates = features[0].get("geometry", {}).get("coordinates") or []
-            if len(coordinates) >= 2:
-                return float(coordinates[1]), float(coordinates[0])
-    except RuntimeError:
-        pass
-    raise RuntimeError("Não foi possível localizar essa cidade nos serviços de mapas agora. Tente novamente mais tarde.")
+    normalized_city = _fold(city)
+    for known_city, coordinates in CITY_FALLBACKS.items():
+        if normalized_city == known_city or normalized_city.startswith(known_city + ','):
+            return coordinates
+
+    raise RuntimeError(
+        'Os serviços públicos de localização estão indisponíveis para esta cidade. '
+        'Tente novamente mais tarde ou informe o nome do município sem abreviações.'
+    )
 
 def search_osm(category, city, state="", limit=100):
     """Retorna estabelecimentos OSM próximos ao centro da cidade informada."""
