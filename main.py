@@ -538,6 +538,41 @@ class Invoice(db.Model):
     created_at = db.Column(db.DateTime, default=utc_now)
 
 
+class FinancialEntry(db.Model):
+    __tablename__ = "financial_entries"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=False
+    )
+    entry_type = db.Column(db.String(20), nullable=False)  # RECEITA / DESPESA
+    description = db.Column(db.String(220), nullable=False)
+    category = db.Column(db.String(100))
+    amount = db.Column(db.Float, nullable=False, default=0)
+    entry_date = db.Column(db.Date, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="Realizado")
+    notes = db.Column(db.Text)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
+class FinancialClosing(db.Model):
+    __tablename__ = "financial_closings"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(
+        db.Integer, db.ForeignKey("companies.id"), nullable=False
+    )
+    period = db.Column(db.String(7), nullable=False)  # YYYY-MM
+    status = db.Column(db.String(30), nullable=False, default="PENDENTE_DE_APROVACAO")
+    snapshot_json = db.Column(db.Text, nullable=False, default="{}")
+    prepared_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    prepared_at = db.Column(db.DateTime, default=utc_now)
+    approved_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    approved_at = db.Column(db.DateTime)
+    approval_note = db.Column(db.Text)
+
+
 class PricingPlan(db.Model):
     __tablename__ = "pricing_plans"
 
@@ -4488,6 +4523,10 @@ def finance():
         )
 
     content = """
+    <div class="panel">
+      <a class="btn btn-primary" href="{entries_url}">Lançamentos de receitas e despesas</a>
+      <a class="btn btn-light" href="{closing_url}">Pré-fechamento mensal</a>
+    </div>
     <div class="grid">
       <div class="panel">
         <div class="muted">Em aberto</div>
@@ -4519,6 +4558,8 @@ def finance():
       </table>
     </div>
     """.format(
+        entries_url=url_for("financial_entries"),
+        closing_url=url_for("financial_closing"),
         open=format_money(total_open),
         paid=format_money(total_paid),
         overdue=format_money(total_overdue),
@@ -4645,6 +4686,427 @@ def mark_invoice_paid(invoice_id):
     flash("Pagamento registrado manualmente.", "success")
 
     return redirect(url_for("finance"))
+
+
+# ------------------------------------------------------------
+# FINANCEIRO — LANÇAMENTOS, PRÉ-FECHAMENTO E APROVAÇÃO MASTER
+# O sistema prepara cálculos; nunca executa pagamento nem confirma
+# fechamento sem autorização expressa da MASTER.
+# ------------------------------------------------------------
+
+@app.route("/financeiro/lancamentos", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def financial_entries():
+    actor = current_user()
+
+    if request.method == "POST":
+        company_id = (
+            safe_int(request.form.get("company_id"))
+            if actor.role == ROLE_MASTER else actor.company_id
+        )
+        company = db.session.get(Company, company_id) if company_id else None
+        entry_type = clean_text(request.form.get("entry_type"), 20).upper()
+        description = clean_text(request.form.get("description"), 220)
+        category = clean_text(request.form.get("category"), 100)
+        amount = money_value(request.form.get("amount"))
+        entry_date = parse_date(request.form.get("entry_date"))
+        status = clean_text(request.form.get("status"), 20)
+
+        if actor.role != ROLE_MASTER and company_id != actor.company_id:
+            abort(403)
+        if not company or not company.active:
+            abort(400, description="Empresa inválida ou inativa.")
+        if entry_type not in ("RECEITA", "DESPESA"):
+            flash("Selecione receita ou despesa.", "warning")
+            return redirect(url_for("financial_entries"))
+        if not description or amount <= 0 or not entry_date:
+            flash("Informe descrição, valor positivo e data.", "warning")
+            return redirect(url_for("financial_entries"))
+        if status not in ("Realizado", "Previsto"):
+            status = "Realizado"
+
+        item = FinancialEntry(
+            company_id=company_id,
+            entry_type=entry_type,
+            description=description,
+            category=category or None,
+            amount=round(amount, 2),
+            entry_date=entry_date,
+            status=status,
+            notes=clean_text(request.form.get("notes"), 2000),
+            created_by=actor.id,
+            created_at=utc_now()
+        )
+        db.session.add(item)
+        audit(
+            "LANCAMENTO_FINANCEIRO_CRIADO",
+            "{} — {} — {}".format(entry_type, description, format_money(amount)),
+            company_id=company_id,
+            user_id=actor.id
+        )
+        db.session.commit()
+        flash("Lançamento financeiro registrado.", "success")
+        return redirect(url_for("financial_entries"))
+
+    query = FinancialEntry.query
+    if actor.role != ROLE_MASTER:
+        query = query.filter_by(company_id=actor.company_id)
+    records = query.order_by(FinancialEntry.entry_date.desc()).limit(500).all()
+
+    rows = ""
+    for item in records:
+        company = db.session.get(Company, item.company_id)
+        rows += (
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td>"
+            "<td>{}</td><td>{}</td><td>{}</td></tr>"
+        ).format(
+            html.escape(company.name if company else "-"),
+            html.escape(item.entry_type),
+            html.escape(item.description),
+            format_money(item.amount),
+            item.entry_date.strftime("%d/%m/%Y"),
+            html.escape(item.status),
+            html.escape(item.category or "-")
+        )
+
+    company_field = ""
+    if actor.role == ROLE_MASTER:
+        company_field = (
+            '<label>Empresa</label><select name="company_id" required>'
+            + "".join(
+                '<option value="{}">{}</option>'.format(c.id, html.escape(c.name))
+                for c in Company.query.filter_by(active=True).order_by(Company.name).all()
+            )
+            + "</select>"
+        )
+
+    content = """
+    <div class="panel">
+      <h3>Novo lançamento</h3>
+      <p class="muted">Registre valores recebidos, pagos ou previstos. Este cadastro não movimenta contas bancárias.</p>
+      <form method="post">
+        {csrf}{company_field}
+        <label>Tipo</label>
+        <select name="entry_type" required>
+          <option value="RECEITA">Receita</option>
+          <option value="DESPESA">Despesa</option>
+        </select>
+        <label>Descrição</label><input name="description" maxlength="220" required>
+        <label>Categoria</label><input name="category" maxlength="100">
+        <label>Valor (R$)</label><input name="amount" placeholder="0,00" required>
+        <label>Data</label><input type="date" name="entry_date" required>
+        <label>Situação</label>
+        <select name="status"><option>Realizado</option><option>Previsto</option></select>
+        <label>Observações</label><textarea name="notes" maxlength="2000"></textarea>
+        <button class="btn btn-primary" type="submit">Salvar lançamento</button>
+      </form>
+    </div>
+    <div class="panel table-wrap">
+      <h3>Histórico de lançamentos</h3>
+      <table><thead><tr><th>Empresa</th><th>Tipo</th><th>Descrição</th>
+      <th>Valor</th><th>Data</th><th>Situação</th><th>Categoria</th></tr></thead>
+      <tbody>{rows}</tbody></table>
+      {empty}
+    </div>
+    """.format(
+        csrf=csrf_field(),
+        company_field=company_field,
+        rows=rows,
+        empty="<p class='muted'>Nenhum lançamento cadastrado.</p>" if not records else ""
+    )
+    return page("Lançamentos financeiros", content, actor)
+
+
+def build_financial_snapshot(company_id, period):
+    year, month = [int(part) for part in period.split("-")]
+    start = date(year, month, 1)
+    end = date(year + (1 if month == 12 else 0), 1 if month == 12 else month + 1, 1)
+
+    entries = FinancialEntry.query.filter(
+        FinancialEntry.company_id == company_id,
+        FinancialEntry.entry_date >= start,
+        FinancialEntry.entry_date < end
+    ).all()
+
+    paid_invoices = Invoice.query.filter(
+        Invoice.company_id == company_id,
+        Invoice.status == "Pago",
+        Invoice.paid_at.isnot(None),
+        Invoice.paid_at >= datetime.combine(start, datetime.min.time()),
+        Invoice.paid_at < datetime.combine(end, datetime.min.time())
+    ).all()
+
+    revenue_realized = sum(
+        item.amount for item in entries
+        if item.entry_type == "RECEITA" and item.status == "Realizado"
+    ) + sum(item.amount for item in paid_invoices)
+
+    expense_realized = sum(
+        item.amount for item in entries
+        if item.entry_type == "DESPESA" and item.status == "Realizado"
+    )
+
+    revenue_forecast = sum(
+        item.amount for item in entries
+        if item.entry_type == "RECEITA" and item.status == "Previsto"
+    )
+    expense_forecast = sum(
+        item.amount for item in entries
+        if item.entry_type == "DESPESA" and item.status == "Previsto"
+    )
+
+    return {
+        "period": period,
+        "company_id": company_id,
+        "realized_revenue": round(revenue_realized, 2),
+        "realized_expenses": round(expense_realized, 2),
+        "realized_balance": round(revenue_realized - expense_realized, 2),
+        "forecast_revenue": round(revenue_forecast, 2),
+        "forecast_expenses": round(expense_forecast, 2),
+        "forecast_balance": round(revenue_forecast - expense_forecast, 2),
+        "paid_invoice_count": len(paid_invoices),
+        "entry_count": len(entries),
+        "calculation": [
+            "Receitas realizadas = lançamentos de receita marcados como Realizado + faturas com status Pago no mês.",
+            "Despesas realizadas = lançamentos de despesa marcados como Realizado.",
+            "Saldo realizado = receitas realizadas − despesas realizadas.",
+            "Previsões são apresentadas separadamente e não entram no saldo realizado."
+        ],
+        "warnings": [
+            "O demonstrativo depende da conferência e completude dos lançamentos cadastrados.",
+            "Faturas pagas são consideradas como receita; não cadastre o mesmo recebimento novamente como receita para evitar duplicidade."
+        ]
+    }
+
+
+@app.route("/financeiro/fechamento", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def financial_closing():
+    actor = current_user()
+    today = date.today()
+    default_period = today.strftime("%Y-%m")
+
+    if request.method == "POST":
+        period = clean_text(request.form.get("period"), 7)
+        try:
+            parsed = datetime.strptime(period, "%Y-%m")
+            if parsed.strftime("%Y-%m") != period:
+                raise ValueError()
+        except ValueError:
+            flash("Informe um mês válido.", "warning")
+            return redirect(url_for("financial_closing"))
+
+        company_id = (
+            safe_int(request.form.get("company_id"))
+            if actor.role == ROLE_MASTER else actor.company_id
+        )
+        company = db.session.get(Company, company_id) if company_id else None
+        if actor.role != ROLE_MASTER and company_id != actor.company_id:
+            abort(403)
+        if not company:
+            abort(400, description="Empresa não encontrada.")
+
+        snapshot = build_financial_snapshot(company_id, period)
+        closing = FinancialClosing.query.filter_by(
+            company_id=company_id, period=period
+        ).first()
+
+        if closing and closing.status == "APROVADO":
+            flash("Este período já foi aprovado. Não é possível substituir o fechamento aprovado.", "warning")
+            return redirect(url_for("financial_closing"))
+
+        if closing is None:
+            closing = FinancialClosing(
+                company_id=company_id,
+                period=period,
+                prepared_by=actor.id
+            )
+            db.session.add(closing)
+
+        closing.status = "PENDENTE_DE_APROVACAO"
+        closing.snapshot_json = json.dumps(snapshot, ensure_ascii=False)
+        closing.prepared_by = actor.id
+        closing.prepared_at = utc_now()
+        closing.approved_by = None
+        closing.approved_at = None
+        closing.approval_note = None
+
+        audit(
+            "PRE_FECHAMENTO_FINANCEIRO_GERADO",
+            "Pré-fechamento {} gerado e aguardando autorização MASTER.".format(period),
+            company_id=company_id,
+            user_id=actor.id
+        )
+        db.session.commit()
+        flash("Pré-fechamento gerado. Ele permanece pendente até aprovação expressa da MASTER.", "success")
+        return redirect(url_for("financial_closing"))
+
+    selected_company_id = safe_int(request.args.get("company_id"))
+    selected_period = clean_text(request.args.get("period"), 7) or default_period
+
+    companies = (
+        Company.query.filter_by(active=True).order_by(Company.name).all()
+        if actor.role == ROLE_MASTER
+        else ([db.session.get(Company, actor.company_id)] if actor.company_id else [])
+    )
+    if actor.role == ROLE_MASTER and selected_company_id:
+        companies = [c for c in companies if c.id == selected_company_id]
+    elif actor.role != ROLE_MASTER:
+        selected_company_id = actor.company_id
+
+    options = "".join(
+        '<option value="{}" {}>{}</option>'.format(
+            c.id,
+            "selected" if c.id == selected_company_id else "",
+            html.escape(c.name)
+        )
+        for c in companies
+    )
+    company_id = selected_company_id or (companies[0].id if companies else None)
+
+    closing = (
+        FinancialClosing.query.filter_by(company_id=company_id, period=selected_period).first()
+        if company_id else None
+    )
+    snapshot = (
+        json.loads(closing.snapshot_json or "{}")
+        if closing and closing.snapshot_json else
+        (build_financial_snapshot(company_id, selected_period) if company_id else {})
+    )
+    company = db.session.get(Company, company_id) if company_id else None
+
+    def amount_line(label, key):
+        return "<tr><th>{}</th><td>{}</td></tr>".format(
+            html.escape(label), format_money(snapshot.get(key, 0))
+        )
+
+    summary_rows = "".join([
+        amount_line("Receitas realizadas", "realized_revenue"),
+        amount_line("Despesas realizadas", "realized_expenses"),
+        amount_line("Saldo realizado", "realized_balance"),
+        amount_line("Receitas previstas (separadas)", "forecast_revenue"),
+        amount_line("Despesas previstas (separadas)", "forecast_expenses"),
+        amount_line("Saldo previsto (separado)", "forecast_balance")
+    ])
+    calc_steps = "".join(
+        "<li>{}</li>".format(html.escape(step))
+        for step in snapshot.get("calculation", [])
+    )
+    warnings = "".join(
+        "<li>{}</li>".format(html.escape(item))
+        for item in snapshot.get("warnings", [])
+    )
+
+    approval = ""
+    if actor.role == ROLE_MASTER and closing and closing.status == "PENDENTE_DE_APROVACAO":
+        approval = """
+        <div class="panel">
+          <h3>Autorização da MASTER</h3>
+          <p>Ao aprovar, você confirma somente este demonstrativo e este período. Nenhum pagamento ou transferência será executado.</p>
+          <form method="post" action="{approve_url}">
+            {csrf}
+            <label>Observação da aprovação (opcional)</label>
+            <textarea name="approval_note" maxlength="2000"></textarea>
+            <button class="btn btn-primary" type="submit"
+              onclick="return confirm('Confirma a aprovação deste fechamento financeiro?');">
+              Aprovar e confirmar fechamento
+            </button>
+          </form>
+        </div>
+        """.format(
+            approve_url=url_for("approve_financial_closing", closing_id=closing.id),
+            csrf=csrf_field()
+        )
+
+    status = closing.status if closing else "PRÉVIA — AINDA NÃO GERADA"
+    content = """
+    <div class="panel">
+      <h3>Pré-fechamento mensal</h3>
+      <p>Escolha a empresa e o mês. O sistema prepara os cálculos e a memória de cálculo; o período só será confirmado após autorização expressa da MASTER.</p>
+      <form method="get">
+        {company_label}{company_options}
+        <label>Mês</label><input type="month" name="period" value="{period}" required>
+        <button class="btn btn-light" type="submit">Consultar</button>
+      </form>
+      <form method="post" style="margin-top:15px">
+        {csrf}<input type="hidden" name="company_id" value="{company_id}">
+        <input type="hidden" name="period" value="{period}">
+        <button class="btn btn-primary" type="submit">Gerar / atualizar pré-fechamento</button>
+      </form>
+    </div>
+    <div class="panel">
+      <div class="muted">Empresa: {company}</div>
+      <h3>Demonstrativo — {period}</h3>
+      <p><strong>Status:</strong> {status}</p>
+      <div class="table-wrap"><table><tbody>{summary}</tbody></table></div>
+      <h4>Como os valores foram calculados</h4><ol>{steps}</ol>
+      <h4>Conferências importantes</h4><ul>{warnings}</ul>
+      {approval}
+    </div>
+    """.format(
+        company_label="<label>Empresa</label>" if actor.role == ROLE_MASTER else "",
+        company_options=(
+            '<select name="company_id">{}</select>'.format(options)
+            if actor.role == ROLE_MASTER else
+            '<input type="hidden" name="company_id" value="{}">'.format(company_id or "")
+        ),
+        period=html.escape(selected_period),
+        company_id=company_id or "",
+        company=html.escape(company.name if company else "Nenhuma empresa selecionada"),
+        status=html.escape(status),
+        summary=summary_rows,
+        steps=calc_steps,
+        warnings=warnings,
+        approval=approval
+    )
+    return page("Pré-fechamento financeiro", content, actor)
+
+
+@app.route("/financeiro/fechamento/<int:closing_id>/aprovar", methods=["POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def approve_financial_closing(closing_id):
+    actor = current_user()
+    closing = db.session.get(FinancialClosing, closing_id)
+    if not closing:
+        abort(404)
+    if closing.status != "PENDENTE_DE_APROVACAO":
+        flash("Este fechamento não está aguardando aprovação.", "warning")
+        return redirect(url_for("financial_closing"))
+
+    try:
+        snapshot = json.loads(closing.snapshot_json or "{}")
+        required = (
+            "realized_revenue", "realized_expenses", "realized_balance",
+            "forecast_revenue", "forecast_expenses", "forecast_balance"
+        )
+        if any(key not in snapshot for key in required):
+            raise ValueError("Demonstrativo incompleto.")
+    except (ValueError, TypeError, json.JSONDecodeError):
+        abort(400, description="Demonstrativo inválido; gere o pré-fechamento novamente.")
+
+    closing.status = "APROVADO"
+    closing.approved_by = actor.id
+    closing.approved_at = utc_now()
+    closing.approval_note = clean_text(request.form.get("approval_note"), 2000)
+
+    audit(
+        "FECHAMENTO_FINANCEIRO_APROVADO_MASTER",
+        "Fechamento {} da empresa {} aprovado pela MASTER. Nenhuma movimentação bancária foi executada.".format(
+            closing.period, closing.company_id
+        ),
+        company_id=closing.company_id,
+        user_id=actor.id
+    )
+    db.session.commit()
+    flash("Fechamento confirmado com sua autorização. Nenhum pagamento ou transferência foi realizado.", "success")
+    return redirect(url_for(
+        "financial_closing",
+        company_id=closing.company_id,
+        period=closing.period
+    ))
 
 
 # ------------------------------------------------------------
