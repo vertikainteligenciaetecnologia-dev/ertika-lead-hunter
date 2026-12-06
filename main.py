@@ -7144,7 +7144,45 @@ def help_center():
         ("MASTER", "Gestão", "Como gerenciar empresas e integrações",
          "MASTER tem visão global para administrar empresas, usuários, campanhas, fontes, distribuição, contratos, financeiro e auditoria. Confirme a empresa e a campanha antes de alterar regras. Desative imediatamente credenciais comprometidas."),
         ("MASTER", "Gestão", "Como acompanhar a auditoria",
-         "Abra Auditoria para revisar ações registradas, usuário, data e detalhes disponíveis. Use os registros para investigar alterações e acessos. A auditoria não substitui backups nem controles de acesso.")
+         "Abra Auditoria para revisar ações registradas, usuário, data e detalhes disponíveis. Use os registros para investigar alterações e acessos. A auditoria não substitui backups nem controles de acesso."),
+        ("Todos os perfis", "Indicadores", "Como usar os indicadores e gráficos",
+         "Abra Indicadores e gráficos pelo menu ou pelo atalho do painel. O gráfico de pizza mostra a participação dos leads em cada etapa; o funil mostra a quantidade por etapa. Toque em uma etapa do funil para abrir a lista filtrada. Os dados respeitam seu perfil: colaborador vê apenas sua carteira, administrador vê a própria empresa e MASTER tem visão global."),
+        ("Colaborador", "Equipe", "Como registrar meu ponto",
+         "Abra Meu controle de ponto. Registre Entrada ao começar o expediente, Início do almoço ao sair, Retorno do almoço ao voltar e Saída ao encerrar. Confira a confirmação de cada registro. Se um registro estiver incorreto ou faltar, comunique o administrador; não registre horários fictícios."),
+        ("Administrador", "Equipe", "Como acompanhar o ponto da equipe",
+         "Abra Controle de ponto para consultar os registros dos colaboradores da sua empresa. Confira entrada, saída para almoço, retorno e saída final. Ajustes devem seguir a política interna da empresa e ficar documentados."),
+        ("Administrador", "Equipe", "Como acompanhar quem está online",
+         "Abra Acessos e tempo logado. O painel mostra status online/offline, último login e última atividade. A duração da sessão é uma estimativa baseada nos sinais recentes de atividade; não substitui o controle de ponto."),
+        ("Colaborador", "Leads", "Como usar minha carteira",
+         "Abra Minha carteira de leads para consultar oportunidades atribuídas a você. Use a pesquisa e os filtros, abra cada registro, atualize o status conforme o atendimento e registre o resultado do contato. Você não consegue visualizar leads atribuídos a outros colaboradores."),
+        ("Colaborador", "Leads", "Como assumir um lead disponível",
+         "Abra Leads disponíveis. Leia as informações e as regras exibidas e use a ação de assumir somente quando estiver autorizado e puder realizar o atendimento. Depois, acompanhe o registro na sua carteira."),
+        ("Todos os perfis", "Agenda", "Como organizar retornos",
+         "Abra Agenda de retornos para consultar os acompanhamentos agendados. Priorize os vencidos e os próximos do dia, abra o lead relacionado e registre o resultado. Atualize ou agende novo retorno quando necessário."),
+        ("Todos os perfis", "Conhecimento", "Como usar o Segundo Cérebro",
+         "Abra Segundo Cérebro para registrar orientações, decisões e aprendizados úteis. Informe um título, categoria e conteúdo objetivo. Escolha a privacidade com atenção: somente MASTER, administradores ou usuários selecionados, conforme as opções disponíveis. Não registre senhas, tokens ou dados pessoais desnecessários."),
+        ("MASTER", "Conhecimento", "Como compartilhar conhecimento com a equipe",
+         "Ao criar um registro no Segundo Cérebro, escolha explicitamente o nível de compartilhamento e, quando aplicável, selecione os usuários autorizados. Compartilhe somente o necessário para a atividade. Revise o conteúdo antes de salvar e respeite a separação entre empresas."),
+        ("MASTER", "Distribuição", "Como configurar a distribuição inteligente",
+         "Abra Distribuição e crie uma regra com nome, empresa de destino e critérios opcionais de modalidade, nicho, cidade e estado. Defina prioridade (menor número tem preferência) e, se quiser, um colaborador responsável. Revise a regra antes de executar. O sistema só encaminha leads elegíveis, com consentimentos exigidos e dentro dos limites da empresa."),
+        ("MASTER", "Marketing", "Como acompanhar marketing e tráfego",
+         "Abra Marketing e tráfego para cadastrar ou consultar campanhas e registrar métricas disponíveis, como investimento, impressões, cliques e alcance. Diferencie dados informados manualmente de dados recebidos por integração. Não considere uma campanha conectada a anúncios apenas por ter sido cadastrada no CRM."),
+        ("MASTER", "Financeiro", "Como registrar receitas e despesas",
+         "Abra Lançamentos financeiros, escolha receita ou despesa, informe descrição, valor, data e situação correta. Confira a empresa vinculada e evite lançar novamente um valor que já esteja representado por uma fatura paga. Registros previstos devem permanecer separados dos realizados."),
+        ("MASTER", "Financeiro", "Como gerar o pré-fechamento mensal",
+         "Abra Pré-fechamento mensal, selecione a empresa e o mês e gere o demonstrativo. Confira receitas, despesas, saldo, previsões, memória de cálculo e alertas de possível duplicidade. Gerar o pré-fechamento não confirma o fechamento. A confirmação exige aprovação expressa da MASTER e não executa pagamentos ou transferências."),
+        ("Administrador", "Financeiro", "Como conferir o financeiro da empresa",
+         "Consulte os lançamentos e relatórios permitidos para sua empresa. Verifique datas, valores, status e documentos de origem. Se houver divergência, corrija o lançamento antes do fechamento e comunique a MASTER quando a aprovação for necessária."),
+        ("MASTER", "Relatórios", "Como consultar relatórios diários",
+         "Abra Relatórios diários para gerar e consultar os resumos disponíveis no CRM. Confira período, leads, distribuição, campanhas e informações financeiras. O envio por e-mail depende de configuração SMTP e agendamento; a presença do módulo não significa que o envio automático esteja ativo."),
+        ("Todos os perfis", "Atendimento", "Como funciona a Central de Atendimento",
+         "Abra Central de Atendimento para consultar a fila e o histórico de mensagens preparado pelo sistema. Os registros mostram canal, origem, situação e motivo pelo qual uma mensagem aguarda configuração ou autorização. Nesta etapa, a fila organiza e audita; não significa que uma mensagem foi enviada."),
+        ("MASTER", "Atendimento", "Como preparar a conexão com WhatsApp, Instagram e Messenger",
+         "A conexão exige uma aplicação Meta, permissões oficiais, webhooks e contas empresariais autorizadas. Para WhatsApp, é necessário opt-in específico do contato e, fora da janela de atendimento, modelo aprovado. Instagram e Messenger não podem iniciar uma conversa privada apenas porque alguém preencheu um formulário; a pessoa precisa iniciar a conversa, respeitando a janela e as regras da Meta. Nunca cole tokens ou senhas no chat ou no código."),
+        ("Todos os perfis", "Formulários", "Como interpretar a origem de um lead",
+         "A origem e os parâmetros UTM ajudam a identificar site, campanha ou canal que trouxe o contato. A origem Instagram/Facebook não fornece automaticamente autorização para enviar uma mensagem privada. Verifique sempre o consentimento específico do canal antes de contatar."),
+        ("Todos os perfis", "Segurança", "Como pedir ajuda e reportar um erro",
+         "Na Central de Ajuda, pesquise pelo nome do módulo ou pela mensagem exibida. Se o problema continuar, envie ao suporte o perfil utilizado, empresa, módulo, data e horário aproximado e uma captura sem dados sensíveis. Nunca envie senha, token, código de autenticação ou dados bancários.")
     ]
     allowed = {"ALL", user.role}
     items = [x for x in role_articles if x[0] not in ("MASTER", "Administrador") or
@@ -7220,13 +7258,6 @@ def help_center():
         <div style="align-self:end"><button class="btn btn-primary" type="submit">Perguntar</button></div>
       </form>
       <div id="hunterAssistantAnswer" aria-live="polite" class="panel" hidden></div>
-    </div>
-    <div class="panel" id="central-support">
-      <h3>Fale com a Central da Zashka</h3>
-      <p>Para suporte de acesso, dúvidas de funcionamento ou comunicação de falhas, entre em contato pelos canais oficiais:</p>
-      <p><b>E-mail:</b> <a href="mailto:vertikainteligenciaetecnologia@gmail.com">vertikainteligenciaetecnologia@gmail.com</a></p>
-      <p><b>Telefone/WhatsApp:</b> <a href="https://wa.me/5511948944355" target="_blank" rel="noopener noreferrer">(11) 94894-4355</a></p>
-      <p class="muted">Ao pedir suporte, informe seu nome, empresa, módulo, horário aproximado e mensagem de erro. Nunca envie senha, token de integração ou código de recuperação.</p>
     </div>
     <script>
     (function () {{
