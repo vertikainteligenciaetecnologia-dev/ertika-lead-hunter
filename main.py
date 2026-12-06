@@ -6332,7 +6332,7 @@ def daily_reports():
         <label>Data do relatório</label><input type="date" name="report_date" value="{yesterday}" required>
         <button class="btn btn-primary" type="submit">Gerar relatório</button>
       </form>
-      <p class="muted">Envio por e-mail: pendente de definir destinatário autorizado e configurar o serviço de envio. Nenhum e-mail será enviado antes dessa configuração.</p>
+      <p class="muted">Status do e-mail deste relatório: {email_status}. O envio automático só será ativado após configurar destinatário, credenciais de e-mail e agendamento autorizado.</p>
     </div>
     <div class="panel"><h3>Histórico</h3><ul>{history}</ul></div>
     <div class="panel">
@@ -6355,6 +6355,7 @@ def daily_reports():
     """.format(
         csrf=csrf_field(),
         yesterday=yesterday.isoformat(),
+        email_status=html.escape(selected.email_status if selected else "Ainda não enviado"),
         history=history or "<li>Nenhum relatório gerado.</li>",
         report_date=html.escape(report_data.get("date", "Ainda não gerado")),
         leads=report_data.get("leads_received", 0),
