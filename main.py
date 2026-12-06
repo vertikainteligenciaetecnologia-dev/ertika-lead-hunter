@@ -528,6 +528,40 @@ class ContactLog(db.Model):
     user = db.relationship("User")
 
 
+class MessageContactPreference(db.Model):
+    __tablename__ = "message_contact_preferences"
+    id = db.Column(db.Integer, primary_key=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"), nullable=False, unique=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=True)
+    whatsapp_opt_in = db.Column(db.Boolean, nullable=False, default=False)
+    whatsapp_consent_text = db.Column(db.Text)
+    whatsapp_consent_at = db.Column(db.DateTime)
+    source_channel = db.Column(db.String(30), default="WEBSITE")
+    source_label = db.Column(db.String(120))
+    utm_source = db.Column(db.String(180))
+    utm_medium = db.Column(db.String(180))
+    utm_campaign = db.Column(db.String(180))
+    created_at = db.Column(db.DateTime, default=utc_now)
+    lead = db.relationship("Lead")
+
+
+class MessageQueue(db.Model):
+    __tablename__ = "message_queue"
+    id = db.Column(db.Integer, primary_key=True)
+    lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"), nullable=False)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=True)
+    channel = db.Column(db.String(30), nullable=False)
+    recipient = db.Column(db.String(180))
+    status = db.Column(db.String(40), nullable=False, default="AGUARDANDO_CONFIGURACAO")
+    reason = db.Column(db.String(500))
+    source_channel = db.Column(db.String(30))
+    message_preview = db.Column(db.Text)
+    provider_message_id = db.Column(db.String(180))
+    created_at = db.Column(db.DateTime, default=utc_now)
+    updated_at = db.Column(db.DateTime, default=utc_now)
+    lead = db.relationship("Lead")
+
+
 class Contract(db.Model):
     __tablename__ = "contracts"
 
@@ -1575,7 +1609,8 @@ def page(title, content, user=None):
         nav_groups = [
             ("Início", [("Painel", "dashboard")]),
             ("Comercial", [
-                ("Leads", "leads"), ("Agenda de retornos", "followup_agenda"),
+                ("Leads", "leads"), ("Central de Atendimento", "messaging_center"),
+                ("Agenda de retornos", "followup_agenda"),
                 ("Distribuição inteligente", "routing"), ("Indicadores e gráficos", "indicators")
             ]),
             ("Gestão", [
@@ -1605,7 +1640,8 @@ def page(title, content, user=None):
         nav_groups = [
             ("Início", [("Painel", "dashboard"), ("Indicadores e gráficos", "indicators")]),
             ("Comercial", [
-                ("Leads", "leads"), ("Distribuir leads", "company_distribute_leads"),
+                ("Leads", "leads"), ("Central de Atendimento", "messaging_center"),
+                ("Distribuir leads", "company_distribute_leads"),
                 ("Funil da empresa", "company_funnel"), ("Agenda de retornos", "followup_agenda"),
                 ("Campanhas", "campaigns")
             ]),
@@ -1631,6 +1667,7 @@ def page(title, content, user=None):
             ("Início", [("Painel", "dashboard"), ("Indicadores e gráficos", "indicators")]),
             ("Minha rotina", [
                 ("Minha carteira de leads", "collaborator_my_leads"),
+                ("Central de Atendimento", "messaging_center"),
                 ("Leads disponíveis", "available_leads"),
                 ("Agenda de retornos", "followup_agenda"),
                 ("Meu controle de ponto", "collaborator_time_clock")
@@ -1920,6 +1957,14 @@ def landing():
                   <input type="checkbox" name="consent_share" value="yes">
                   <span>Autorizo separadamente o compartilhamento dos meus dados com empresas parceiras para atendimento desta solicitação. Esta autorização é opcional.</span>
                 </label>
+                <label class="consent">
+                  <input type="checkbox" name="consent_whatsapp" value="yes">
+                  <span>Autorizo receber mensagens da Vértika pelo WhatsApp sobre esta solicitação. Esta autorização é opcional e separada.</span>
+                </label>
+                <input type="hidden" name="source_channel" id="source_channel" value="WEBSITE">
+                <input type="hidden" name="utm_source" id="utm_source">
+                <input type="hidden" name="utm_medium" id="utm_medium">
+                <input type="hidden" name="utm_campaign" id="utm_campaign">
                 <button class="btn btn-primary" type="submit">Enviar solicitação</button>
               </form>
             </div>
@@ -1927,6 +1972,14 @@ def landing():
           <footer style="text-align:center;padding:25px;color:#718096;font-size:12px">Vértika Lead Hunter · Tratamento de dados conforme a LGPD</footer>
           <script>
             (function(){
+              const params=new URLSearchParams(window.location.search);
+              const sourceValue=(params.get('utm_source')||'').toLowerCase();
+              const sourceMap={instagram:'INSTAGRAM',ig:'INSTAGRAM',facebook:'MESSENGER',messenger:'MESSENGER',whatsapp:'WHATSAPP',wa:'WHATSAPP'};
+              document.getElementById('source_channel').value=sourceMap[sourceValue]||'WEBSITE';
+              ['utm_source','utm_medium','utm_campaign'].forEach(function(key){
+                const field=document.getElementById(key);
+                if(field) field.value=(params.get(key)||'').slice(0,180);
+              });
               const choice=document.getElementById('interest_type');
               const sectorBox=document.getElementById('sector-fields');
               const financeBox=document.getElementById('finance-fields');
@@ -2146,6 +2199,17 @@ def public_capture():
 
     consent_contact = request.form.get("consent_contact") == "yes"
     consent_share = request.form.get("consent_share") == "yes"
+    consent_whatsapp = request.form.get("consent_whatsapp") == "yes"
+    whatsapp_consent_text = (
+        "Autorizo receber mensagens da Vértika pelo WhatsApp sobre esta solicitação."
+        if consent_whatsapp else ""
+    )
+    source_channel = clean_text(request.form.get("source_channel"), 30).upper()
+    if source_channel not in ("WHATSAPP", "INSTAGRAM", "MESSENGER", "WEBSITE"):
+        source_channel = "WEBSITE"
+    utm_source = clean_text(request.form.get("utm_source"), 180)
+    utm_medium = clean_text(request.form.get("utm_medium"), 180)
+    utm_campaign = clean_text(request.form.get("utm_campaign"), 180)
 
     allowed_sectors = [
         "Restaurantes", "Bares e lanchonetes", "Mercados e mercearias",
@@ -2256,6 +2320,41 @@ def public_capture():
         )
         db.session.add(lead)
         db.session.flush()
+        db.session.add(MessageContactPreference(
+            lead_id=lead.id, company_id=lead.company_id,
+            whatsapp_opt_in=consent_whatsapp,
+            whatsapp_consent_text=whatsapp_consent_text or None,
+            whatsapp_consent_at=utc_now() if consent_whatsapp else None,
+            source_channel=source_channel, source_label=source_channel,
+            utm_source=utm_source or None, utm_medium=utm_medium or None,
+            utm_campaign=utm_campaign or None, created_at=utc_now()
+        ))
+        # Apenas registra o próximo passo; não dispara mensagens nesta etapa.
+        if consent_whatsapp:
+            db.session.add(MessageQueue(
+                lead_id=lead.id, company_id=lead.company_id, channel="WHATSAPP",
+                recipient=phone, status="AGUARDANDO_CONEXAO_META",
+                reason="Opt-in registrado. A WhatsApp Cloud API ainda precisa ser conectada e validada.",
+                source_channel=source_channel,
+                message_preview="Olá, " + name + "! Recebemos sua solicitação e em breve nossa equipe poderá falar com você.",
+                created_at=utc_now(), updated_at=utc_now()
+            ))
+        if source_channel in ("INSTAGRAM", "MESSENGER"):
+            db.session.add(MessageQueue(
+                lead_id=lead.id, company_id=lead.company_id, channel=source_channel,
+                recipient=None, status="AGUARDANDO_CONVERSA",
+                reason="O formulário não inicia uma conversa privada. A pessoa precisa enviar uma mensagem primeiro.",
+                source_channel=source_channel,
+                message_preview="Resposta de atendimento somente após a pessoa iniciar a conversa.",
+                created_at=utc_now(), updated_at=utc_now()
+            ))
+        elif source_channel == "WHATSAPP" and not consent_whatsapp:
+            db.session.add(MessageQueue(
+                lead_id=lead.id, company_id=lead.company_id, channel="WHATSAPP",
+                recipient=phone, status="BLOQUEADO_SEM_OPTIN",
+                reason="O contato não autorizou mensagens pelo WhatsApp.",
+                source_channel=source_channel, created_at=utc_now(), updated_at=utc_now()
+            ))
         if consent_share:
             distribute_one_lead(lead, actor_id=None)
 
@@ -5970,6 +6069,53 @@ def toggle_campaign(campaign_id):
 
 
 # ------------------------------------------------------------
+
+
+# ------------------------------------------------------------
+# CENTRAL DE ATENDIMENTO — FILA SEGURA DE MENSAGENS
+# ------------------------------------------------------------
+
+@app.route("/central-atendimento")
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
+def messaging_center():
+    user = current_user()
+    query = MessageQueue.query.join(Lead, MessageQueue.lead_id == Lead.id)
+    if user.role != ROLE_MASTER:
+        query = query.filter(MessageQueue.company_id == user.company_id)
+    if user.role == ROLE_COLLABORATOR:
+        query = query.filter(Lead.assigned_user_id == user.id)
+    rows = query.order_by(MessageQueue.created_at.desc()).limit(200).all()
+    rendered_rows = []
+    for item in rows:
+        lead = item.lead
+        rendered_rows.append(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+                html.escape(lead.name or "-"), html.escape(item.channel or "-"),
+                html.escape(item.status or "-"), html.escape(item.reason or "-"),
+                html.escape(format_local_datetime(item.created_at)),
+                html.escape(item.recipient or "Aguardando identificador")
+            )
+        )
+    table_rows = "".join(rendered_rows) or '<tr><td colspan="6">Nenhuma mensagem na fila ainda.</td></tr>'
+    content = """
+    <div class="grid">
+      <div class="card"><h3>WhatsApp Business</h3><p>Fila preparada com opt-in específico. Envio real bloqueado até conexão oficial e validação.</p><span class="badge">Não conectado</span></div>
+      <div class="card"><h3>Instagram</h3><p>Respostas somente após a pessoa iniciar a conversa e dentro da janela permitida.</p><span class="badge">Aguardando autorização</span></div>
+      <div class="card"><h3>Facebook Messenger</h3><p>Lead Ads são capturados separadamente; o formulário não autoriza iniciar uma conversa privada.</p><span class="badge">Aguardando autorização</span></div>
+    </div>
+    <div class="panel" style="margin-top:18px">
+      <h3>Fila de atendimento</h3>
+      <p class="muted">Esta tela registra o canal, a autorização e o motivo de cada próximo passo. Nenhuma mensagem é disparada automaticamente nesta etapa.</p>
+      <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Contato</th><th>Canal</th><th>Status</th><th>Próximo passo / bloqueio</th><th>Recebido em</th><th>Destino</th></tr></thead><tbody>__ROWS__</tbody></table></div>
+    </div>
+    <div class="panel" style="margin-top:18px">
+      <h3>Segurança dos envios</h3>
+      <p>Os envios estão desativados. A ativação exige conexão oficial da Meta, permissões aprovadas, modelos de WhatsApp quando aplicável, consentimentos e teste acompanhado. Não use WhatsApp Web ou automação de sessão pessoal.</p>
+    </div>
+    """.replace("__ROWS__", table_rows)
+    return page("Central de Atendimento", content, user)
+
 # MARKETING — GESTÃO DE CAMPANHAS E TRÁFEGO
 # Métricas de mídia são informadas manualmente até haver integração
 # oficial e autorizada com as plataformas de anúncios.
