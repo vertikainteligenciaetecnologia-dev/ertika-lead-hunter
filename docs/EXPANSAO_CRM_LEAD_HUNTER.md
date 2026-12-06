@@ -1,0 +1,67 @@
+# Vértika Lead Hunter — Especificação de expansão do CRM
+
+## Princípios de implementação
+- Projeto independente da Central Vértika CRM.
+- Implementar e validar primeiro no branch `audit/lead-hunter-safe-review` e no serviço de staging.
+- Não publicar em produção, não trocar a base de dados de produção e não apagar/substituir dados existentes sem autorização expressa.
+- Preservar a arquitetura SaaS multiempresa e o isolamento por empresa e por perfil.
+- Toda automação deve ser auditável, configurável e permitir ativar/desativar quando aplicável.
+
+## 1. Qualificação inteligente e distribuição de contatos
+- Qualificar cada lead recebido, com pontuação explicável, critérios registrados e indicação de dados ausentes; não apresentar pontuação como garantia de conversão.
+- Classificar por nicho/vertical, modalidade/interesse, cidade, estado, origem, campanha, completude e consentimentos.
+- Permitir filtros e filas por cidade, nicho, modalidade, qualidade e status.
+- Regras de distribuição configuráveis por nicho/vertical, modalidade, estado, cidade, empresa e prioridade; encaminhar à equipe/colaborador autorizado conforme regra.
+- Respeitar limites de plano/capacidade e registrar motivo, destino, regra e data no histórico/auditoria.
+- Não compartilhar leads sem consentimento explícito de compartilhamento; não contatar sem consentimento de contato.
+- MASTER administra regras globais; COMPANY_ADMIN administra somente sua empresa; COLLABORATOR visualiza somente leads atribuídos a si.
+- Distribuição entre empresas parceiras deve respeitar consentimentos e não expor dados de uma empresa a outra.
+
+## 2. Marketing, campanhas e gestão de tráfego
+- Painel para campanhas, canais, orçamento, origem, público/nicho, leads gerados, custo, qualificação e conversões.
+- Separar métricas efetivamente recebidas de estimativas; integrações externas dependem de conexão e autorização oficiais.
+- Histórico de alterações e permissões por perfil/empresa.
+
+## 3. Financeiro e fechamento mensal
+- Consolidar receitas, despesas, comissões, cobranças, pagamentos, vencimentos, inadimplência e pendências por empresa e período.
+- Preparar fluxo de caixa e pré-fechamento mensal com memória de cálculo, origem de cada lançamento, divergências e explicação passo a passo.
+- O fechamento fica em estado PENDENTE DE APROVAÇÃO até a autorização expressa da MASTER.
+- Antes da aprovação, permitir revisar, corrigir e recalcular; registrar quem aprovou, quando, versão e demonstrativo aprovado.
+- Nenhum fechamento será confirmado, pagamento realizado ou ação financeira irreversível executada sem autorização expressa. A autorização deve ser específica e registrada.
+- COMPANY_ADMIN acessa apenas os dados financeiros da própria empresa; COLLABORATOR não recebe acesso financeiro salvo permissão específica futura.
+
+## 4. Segundo cérebro do Lead Hunter
+- Aprender padrões de decisão a partir de ações e decisões registradas no CRM, com contexto, data e origem.
+- Oferecer base de conhecimento consultável para apoiar equipes, sem transformar inferências em regras automáticas sem aprovação.
+- Cada registro de conhecimento terá nível de privacidade: somente MASTER, compartilhado com administradores, ou compartilhado com colaboradores autorizados.
+- Compartilhamento exige ação explícita da MASTER e fica auditado; permitir revogar/alterar permissões.
+- Leitura de e-mails somente após conexão/autorização explícita, com escopo definido e indicação das caixas/mensagens acessíveis. Não presumir acesso automático à caixa postal.
+- Distinguir fatos registrados, preferências inferidas e sugestões do sistema.
+
+## 5. Relatório diário
+- Gerar relatório diário pela manhã, no fuso America/Sao_Paulo, com resumo do dia anterior.
+- Disponibilizar o relatório dentro do CRM, com histórico consultável, e enviar também por e-mail para endereço configurado e autorizado.
+- Conteúdo: leads captados, qualificados e distribuídos; cidades/nichos; contatos, conversões e pendências; campanhas e resultados; resumo financeiro; aprovações aguardando decisão.
+- O resumo financeiro deve refletir dados e prévias; nunca aprovar ou confirmar fechamento automaticamente.
+- Horário exato, destinatário e configuração SMTP/e-mail deverão ser definidos antes de ativar o agendamento. Não ativar agora nenhum cron ou rotina diária.
+
+## 6. Perfis e isolamento
+- MASTER: visão global, administração de empresas, regras, relatórios e aprovações financeiras.
+- COMPANY_ADMIN: dados, equipe, campanhas e financeiro somente da própria empresa, conforme permissões.
+- COLLABORATOR: somente leads e recursos explicitamente atribuídos/autorizados.
+- Aplicar escopo no servidor em todas as consultas, rotas, exportações, pesquisas, relatórios e APIs; ocultar elementos de interface não substitui autorização.
+
+## 7. Ordem de implementação
+1. Auditoria do código atual e qualificação/classificação/distribuição inteligente.
+2. Financeiro com pré-fechamento, memória de cálculo e aprovação MASTER.
+3. Marketing e gestão de tráfego.
+4. Segundo cérebro, níveis de privacidade e conexão de e-mail autorizada.
+5. Relatórios diários no CRM e por e-mail; só ativar agendamento após definir horário e configuração de envio.
+
+## 8. Critérios de aceite
+- Testar cada perfil e pelo menos duas empresas distintas para comprovar isolamento.
+- Testar consentimento de contato e compartilhamento separadamente.
+- Testar distribuição por nicho/cidade/modalidade, prioridade, limite de capacidade e ausência de regra.
+- Testar cálculos financeiros com casos de teste e comprovar que pré-fechamento não muda para confirmado sem autorização MASTER.
+- Testar histórico/auditoria, permissões de compartilhamento do segundo cérebro e relatório em CRM/e-mail.
+- Nenhuma alteração será promovida a produção sem revisão e autorização expressa da usuária.
