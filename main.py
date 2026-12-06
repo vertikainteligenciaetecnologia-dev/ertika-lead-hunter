@@ -13,6 +13,9 @@ import secrets
 import logging
 import math
 import hashlib
+import hmac
+import smtplib
+from email.message import EmailMessage
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from datetime import datetime, timedelta, timezone
@@ -6372,6 +6375,117 @@ def daily_reports():
         warning=html.escape(financial.get("warning", ""))
     )
     return page("Relatórios diários", content, actor)
+
+
+def send_daily_report_email(report_date, report_data):
+    required = [
+        os.getenv("REPORT_SMTP_HOST", "").strip(),
+        os.getenv("REPORT_SMTP_USER", "").strip(),
+        os.getenv("REPORT_SMTP_PASSWORD", "").strip(),
+        os.getenv("REPORT_SMTP_FROM", "").strip(),
+        os.getenv("REPORT_EMAIL_TO", "").strip()
+    ]
+    if not all(required):
+        return False, "PENDENTE_DE_CONFIGURACAO"
+
+    host = required[0]
+    username = required[1]
+    password = required[2]
+    sender = required[3]
+    recipient = required[4]
+    port = safe_int(os.getenv("REPORT_SMTP_PORT", "587"), 587)
+
+    financial = report_data.get("financial", {})
+    marketing = report_data.get("marketing", {})
+    message = EmailMessage()
+    message["Subject"] = "Vértika Lead Hunter — Relatório diário {}".format(
+        report_date.strftime("%d/%m/%Y")
+    )
+    message["From"] = sender
+    message["To"] = recipient
+    message.set_content(
+        "RELATÓRIO DIÁRIO — VÉRTIKA LEAD HUNTER\n"
+        "Data: {}\n\n".format(report_date.strftime("%d/%m/%Y")) +
+        "Leads recebidos: {}\n".format(report_data.get("leads_received", 0)) +
+        "Qualificados: {}\n".format(report_data.get("leads_qualified", 0)) +
+        "Convertidos: {}\n".format(report_data.get("leads_converted", 0)) +
+        "Contatos registrados: {}\n".format(report_data.get("contacts_logged", 0)) +
+        "Leads distribuídos: {}\n\n".format(report_data.get("leads_distributed", 0)) +
+        "Investimento de mídia informado: R$ {:.2f}\n".format(marketing.get("spend_reported", 0)) +
+        "Impressões: {} | Cliques: {} | Alcance: {}\n\n".format(
+            marketing.get("impressions_reported", 0),
+            marketing.get("clicks_reported", 0),
+            marketing.get("reach_reported", 0)
+        ) +
+        "Receitas registradas: R$ {:.2f}\n".format(financial.get("realized_revenue_recorded", 0)) +
+        "Despesas registradas: R$ {:.2f}\n".format(financial.get("realized_expenses_recorded", 0)) +
+        "Saldo registrado: R$ {:.2f}\n".format(financial.get("recorded_balance", 0)) +
+        "Fechamentos aguardando aprovação MASTER: {}\n\n".format(
+            financial.get("pending_closings_for_approval", 0)
+        ) +
+        "ATENÇÃO: resumo informativo baseado nos registros do CRM. "
+        "Não realiza conciliação bancária, pagamentos nem aprovação de fechamento."
+    )
+
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=20) as server:
+                server.login(username, password)
+                server.send_message(message)
+        else:
+            with smtplib.SMTP(host, port, timeout=20) as server:
+                server.ehlo()
+                server.starttls()
+                server.ehlo()
+                server.login(username, password)
+                server.send_message(message)
+        return True, "ENVIADO"
+    except Exception:
+        logger.exception("Falha no envio do relatório diário por e-mail.")
+        return False, "FALHA_NO_ENVIO"
+
+
+@app.route("/internal/relatorio-diario", methods=["POST"])
+def internal_daily_report_job():
+    expected_token = os.getenv("REPORT_JOB_TOKEN", "").strip()
+    supplied = request.headers.get("Authorization", "")
+    supplied_token = supplied[7:].strip() if supplied.startswith("Bearer ") else ""
+    if not expected_token or not supplied_token or not hmac.compare_digest(
+        supplied_token, expected_token
+    ):
+        abort(401)
+
+    report_date = datetime.now(SAO_PAULO_TZ).date() - timedelta(days=1)
+    content = build_daily_report(report_date)
+    report = DailyReport.query.filter_by(
+        company_id=None, report_date=report_date
+    ).first()
+    if report is None:
+        report = DailyReport(
+            company_id=None,
+            report_date=report_date,
+            generated_by=None,
+            created_at=utc_now()
+        )
+        db.session.add(report)
+
+    report.content_json = json.dumps(content, ensure_ascii=False)
+    sent, email_status = send_daily_report_email(report_date, content)
+    report.email_status = email_status
+    report.created_at = utc_now()
+    audit(
+        "RELATORIO_DIARIO_AUTOMATICO",
+        "Relatório de {} gerado; e-mail: {}.".format(report_date.isoformat(), email_status),
+        user_id=None
+    )
+    db.session.commit()
+    return jsonify({
+        "status": "generated",
+        "report_date": report_date.isoformat(),
+        "crm_saved": True,
+        "email_sent": sent,
+        "email_status": email_status
+    }), 200 if sent else 202
 
 
 # ------------------------------------------------------------
