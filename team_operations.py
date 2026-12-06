@@ -410,6 +410,141 @@ def register_team_operations(
             })
         return jsonify({"team": data})
 
+    @app.route("/equipe/acessos")
+    @login_required
+    @roles_required(ROLE_MASTER, ROLE_ADMIN)
+    def team_access_monitor():
+        actor = current_user()
+        query = User.query.filter(
+            User.active.is_(True),
+            User.role == ROLE_COLLABORATOR
+        )
+        if actor.role != ROLE_MASTER:
+            query = query.filter(User.company_id == actor.company_id)
+        people = query.order_by(User.name.asc()).all()
+        now = utc_now()
+        rows = ""
+        for person in people:
+            seen = person.last_seen
+            online = bool(seen and (now - seen).total_seconds() <= 180)
+            duration = "—"
+            if person.last_login:
+                end = seen or person.last_login
+                if online:
+                    end = now
+                seconds = max(0, int((end - person.last_login).total_seconds()))
+                hours, rem = divmod(seconds, 3600)
+                minutes = rem // 60
+                duration = "{}h {:02d}min".format(hours, minutes)
+            rows += """
+            <tr>
+              <td>{name}<small>{email}</small></td>
+              <td><span class="badge">{status}</span></td>
+              <td>{login}</td><td>{seen}</td><td>{duration}</td>
+            </tr>
+            """.format(
+                name=__import__("html").escape(person.name),
+                email=__import__("html").escape(person.email),
+                status="Online" if online else "Offline",
+                login=local_datetime(person.last_login).strftime("%d/%m/%Y %H:%M:%S") if person.last_login else "Nunca acessou",
+                seen=local_datetime(seen).strftime("%d/%m/%Y %H:%M:%S") if seen else "Sem registro",
+                duration=duration
+            )
+        content = """
+        <section class="panel">
+          <h3>Acessos e tempo de sessão da equipe</h3>
+          <p>O status online usa o último sinal de atividade recebido. O tempo exibido é uma estimativa da sessão atual ou da última sessão, encerrada no último sinal registrado quando não houve saída manual.</p>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Colaborador</th><th>Status</th><th>Último login</th><th>Última atividade</th><th>Tempo estimado</th></tr></thead>
+            <tbody>{rows}</tbody>
+          </table></div>
+          <p><a class="btn btn-light" href="{users}">Gerenciar permissões e usuários</a></p>
+        </section>
+        """.format(
+            rows=rows or "<tr><td colspan='5'>Nenhum colaborador ativo cadastrado.</td></tr>",
+            users=url_for("users")
+        )
+        return page("Acessos da equipe", content, actor)
+
+
+    @app.route("/indicadores")
+    @login_required
+    @roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
+    def indicators():
+        actor = current_user()
+        query = Lead.query
+        if actor.role != ROLE_MASTER:
+            query = query.filter(Lead.company_id == actor.company_id)
+        if actor.role == ROLE_COLLABORATOR:
+            query = query.filter(Lead.assigned_user_id == actor.id)
+        stages = [
+            ("Novo", "#4d91e8"), ("Em contato", "#e7a83e"),
+            ("Qualificado", "#27a88a"), ("Proposta", "#8768d8"),
+            ("Convertido", "#259b65"), ("Perdido", "#9aa6b2")
+        ]
+        counts = {label: query.filter(Lead.status == label).count() for label, _ in stages}
+        total = sum(counts.values())
+        palette = []
+        cursor = 0.0
+        legend = ""
+        for label, color in stages:
+            amount = counts[label]
+            percent = (amount / total * 100) if total else 0
+            palette.append("{} {:.2f}% {:.2f}%".format(color, cursor, cursor + percent))
+            cursor += percent
+            legend += """
+            <div class="indicator-legend-row">
+              <span class="indicator-dot" style="background:{color}"></span>
+              <span>{label}</span><b>{amount}</b><small>{percent:.1f}%</small>
+            </div>
+            """.format(color=color, label=label, amount=amount, percent=percent)
+        pie = "conic-gradient({})".format(", ".join(palette)) if total else "conic-gradient(#e5ebf2 0 100%)"
+        maximum = max(counts.values()) if total else 1
+        funnel = ""
+        for label, color in stages:
+            amount = counts[label]
+            width = round(amount * 100 / maximum) if amount else 0
+            funnel += """
+            <a class="indicator-funnel-row" href="{url}">
+              <span>{label}</span><span class="indicator-track"><i style="width:{width}%;background:{color}"></i></span><b>{amount}</b>
+            </a>
+            """.format(
+                url=url_for("leads", status=label), label=label,
+                width=width, color=color, amount=amount
+            )
+        content = """
+        <style>
+        .indicator-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+        .indicator-pie{width:210px;height:210px;border-radius:50%;margin:12px auto 20px;position:relative}
+        .indicator-pie:after{content:"{total}";position:absolute;inset:25%;display:grid;place-items:center;background:#fff;border-radius:50%;font-size:30px;font-weight:900;color:#17263a}
+        .indicator-legend-row{display:grid;grid-template-columns:12px 1fr 38px 48px;gap:8px;align-items:center;margin:10px 0}
+        .indicator-dot{width:11px;height:11px;border-radius:50%}
+        .indicator-legend-row small{color:#718096;text-align:right}
+        .indicator-funnel{display:grid;gap:13px;margin-top:18px}
+        .indicator-funnel-row{display:grid;grid-template-columns:110px minmax(60px,1fr) 38px;gap:12px;align-items:center;text-decoration:none;color:inherit}
+        .indicator-track{height:17px;border-radius:20px;background:#edf1f6;overflow:hidden}
+        .indicator-track i{display:block;height:100%;border-radius:20px}
+        .indicator-funnel-row b{text-align:right}
+        @media(max-width:560px){.indicator-pie{width:170px;height:170px}.indicator-funnel-row{grid-template-columns:90px minmax(45px,1fr) 28px;gap:7px}}
+        </style>
+        <div class="indicator-grid">
+          <section class="panel"><h3>Distribuição por etapa</h3>
+            <div class="indicator-pie" style="background:{pie}"></div>
+            <div>{legend}</div>
+          </section>
+          <section class="panel"><h3>Funil de vendas</h3>
+            <p class="muted">Toque em uma etapa para abrir os registros correspondentes.</p>
+            <div class="indicator-funnel">{funnel}</div>
+          </section>
+        </div>
+        <section class="panel">
+          <h3>Como ler estes indicadores</h3>
+          <p>Os números consideram somente os leads que seu perfil pode consultar. O gráfico de pizza mostra a participação de cada etapa no total; o funil permite abrir cada grupo para acompanhamento.</p>
+        </section>
+        """.format(total=total, pie=pie, legend=legend, funnel=funnel)
+        return page("Indicadores e gráficos", content, actor)
+
+
     @app.route("/equipe/vendas", methods=["GET", "POST"])
     @login_required
     @roles_required(ROLE_MASTER, ROLE_ADMIN)
@@ -741,9 +876,10 @@ def register_team_operations(
         .vh-card .vh-label{font-size:13px;opacity:.82;margin-bottom:12px}
         .vh-card .vh-number{font-size:34px;line-height:1.1;font-weight:800;letter-spacing:-1px}
         .vh-card .vh-note{font-size:12px;opacity:.72;margin-top:9px}
-        .vh-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin:18px 0 24px}
-        .vh-action{display:flex;flex-direction:column;gap:8px;text-decoration:none!important;border:1px solid #d8e1ef;border-radius:14px;padding:18px;background:rgba(100,130,180,.08);min-height:100px}
-        .vh-action strong{font-size:16px}.vh-action span{font-size:13px;opacity:.78}
+        .vh-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:16px;margin:20px 0 26px}
+        .vh-action{display:flex;flex-direction:column;justify-content:center;gap:8px;text-decoration:none!important;border:1px solid #dce5ef;border-radius:15px;padding:20px;background:#fff;min-height:112px;color:#17263a;box-shadow:0 5px 18px rgba(10,30,55,.06);transition:transform .15s ease,box-shadow .15s ease}
+        .vh-action:hover{transform:translateY(-2px);box-shadow:0 9px 22px rgba(10,30,55,.10)}
+        .vh-action strong{font-size:15px;color:#173b61}.vh-action span{font-size:13px;color:#718096;line-height:1.45}
         .vh-section{margin-top:24px;scroll-margin-top:20px}
         .vh-funnel{display:grid;gap:12px;margin-top:18px}
         .vh-stage{display:grid;grid-template-columns:125px minmax(80px,1fr) 42px;gap:12px;align-items:center;text-decoration:none!important;padding:8px 10px;border-radius:10px}
@@ -787,6 +923,10 @@ def register_team_operations(
               <a class="vh-action" href="{}"><strong>◉ Gerenciar equipe</strong><span>Consulte e administre seus colaboradores</span></a>
               <a class="vh-action" href="{}"><strong>◷ Controle de ponto</strong><span>Veja a jornada e configure o almoço</span></a>
               <a class="vh-action" href="{}"><strong>▤ Vendas da equipe</strong><span>Acompanhe os resultados dos colaboradores</span></a>
+              <a class="vh-action" href="{}"><strong>◉ Acessos e tempo logado</strong><span>Veja quem está online e a duração estimada da sessão</span></a>
+              <a class="vh-action" href="{}"><strong>◈ Indicadores e gráficos</strong><span>Analise pizza, funil e etapas comerciais</span></a>
+              <a class="vh-action" href="{}"><strong>✧ Segundo cérebro</strong><span>Consulte e compartilhe orientações da equipe</span></a>
+              <a class="vh-action" href="{}"><strong>↗ Marketing e tráfego</strong><span>Acompanhe campanhas e resultados</span></a>
             </section>
             <section class="panel vh-section" id="funil-empresa"><h3>Funil comercial da empresa</h3><p>Selecione uma etapa para abrir os leads correspondentes.</p><div class="vh-funnel">{}</div></section>
             <section class="panel vh-section"><h3>Equipe em tempo real</h3><p>Presença atualizada automaticamente a cada 20 segundos.</p>
@@ -797,6 +937,7 @@ def register_team_operations(
             </script>
             """.format(total, unassigned, len(staff), counts["Convertido"],
                 url_for("company_distribute_leads"),url_for("users"),url_for("team_attendance"),url_for("team_sales"),
+                url_for("team_access_monitor"),url_for("indicators"),url_for("second_brain"),url_for("marketing_dashboard"),
                 funnel,rows or "<tr><td colspan='3'>Nenhum colaborador cadastrado.</td></tr>",url_for("team_presence_api"))
         else:
             counts = {
@@ -831,12 +972,16 @@ def register_team_operations(
             <section class="vh-actions" aria-label="Atalhos do colaborador">
               <a class="vh-action" href="{}"><strong>▤ Minha carteira de leads</strong><span>Consulte e atualize seus atendimentos</span></a>
               <a class="vh-action" href="{}"><strong>＋ Leads disponíveis</strong><span>Assuma novas oportunidades liberadas pela empresa</span></a>
-              <a class="vh-action" href="{}"><strong>◷ Meu controle de ponto</strong><span>Registre entrada, almoço e saída</span></a>
+              <a class="vh-action" href="{}"><strong>◷ Meu controle de ponto</strong><span>Registre entrada, início e retorno do almoço e saída</span></a>
+              <a class="vh-action" href="{}"><strong>◈ Indicadores e gráficos</strong><span>Veja seu funil e a distribuição da carteira</span></a>
+              <a class="vh-action" href="{}"><strong>✧ Segundo cérebro</strong><span>Consulte orientações e registre aprendizados</span></a>
+              <a class="vh-action" href="{}"><strong>◷ Agenda de retornos</strong><span>Organize seus próximos contatos</span></a>
             </section>
             <section class="panel vh-section" id="meu-funil"><h3>Meu funil de vendas</h3><p>Clique em uma etapa para filtrar os leads da sua carteira.</p><div class="vh-funnel">{}</div></section>
             <section class="panel vh-section" id="meus-leads"><h3>Leads atualizados recentemente</h3><div class="table-wrap"><table><thead><tr><th>Lead</th><th>Etapa</th><th>Última atualização</th></tr></thead><tbody>{}</tbody></table></div><p><a class="btn btn-primary" href="{}">Abrir minha carteira completa</a></p></section>
             """.format(total,open_count,converted,counts["Perdido"],
                 url_for("leads"),url_for("available_leads"),url_for("collaborator_time_clock"),
+                url_for("indicators"),url_for("second_brain"),url_for("followup_agenda"),
                 funnel,mine_rows or "<tr><td colspan='3'>Você ainda não tem leads atribuídos.</td></tr>",url_for("leads"))
         return html.replace("</main>", extra + "</main>", 1)
     app.view_functions["dashboard"] = dashboard_with_team_data
