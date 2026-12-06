@@ -74,12 +74,14 @@ def register_messaging_center(app, db, Lead, User, MessageQueue, MessageContactP
         else:
             allowed_ids = [row.id for row in visible_leads_query(actor).with_entities(Lead.id).all()]
             events = MessageQueue.query.filter(
-                MessageQueue.company_id == company_id,
-                MessageQueue.lead_id.in_(allowed_ids) if allowed_ids else (MessageQueue.id == -1)
+                or_(
+                    MessageQueue.company_id == company_id,
+                    MessageQueue.lead_id.in_(allowed_ids) if allowed_ids else (MessageQueue.id == -1)
+                )
             ).order_by(MessageQueue.created_at.desc()).limit(40).all()
             conversations = MessagingConversation.query.filter(
                 MessagingConversation.company_id == company_id,
-                MessagingConversation.lead_id.in_(allowed_ids) if allowed_ids else (Lead.id == -1)
+                MessagingConversation.lead_id.in_(allowed_ids) if allowed_ids else (MessagingConversation.id == -1)
             ).order_by(MessagingConversation.created_at.desc()).limit(40).all()
 
         cards = ""
@@ -99,10 +101,10 @@ def register_messaging_center(app, db, Lead, User, MessageQueue, MessageContactP
         for item in events:
             lead_name = item.lead.name if item.lead else "Lead"
             event_rows += (
-                "<tr><td>" + str(item.id) + "</td><td>" + html.escape(html.escape(clean_text(lead_name, 120)))
-                + "</td><td>" + html.escape(html.escape(CHANNEL_LABELS.get(item.channel, item.channel)))
-                + "</td><td>" + html.escape(html.escape(clean_text(item.status, 60)))
-                + "</td><td>" + html.escape(html.escape(clean_text(item.body, 180)))
+                "<tr><td>" + str(item.id) + "</td><td>" + html.escape(clean_text(lead_name, 120))
+                + "</td><td>" + html.escape(CHANNEL_LABELS.get(item.channel, item.channel))
+                + "</td><td>" + html.escape(clean_text(item.status, 60))
+                + "</td><td>" + html.escape(clean_text(item.message_preview, 180))
                 + "</td></tr>"
             )
         if not event_rows:
@@ -112,9 +114,9 @@ def register_messaging_center(app, db, Lead, User, MessageQueue, MessageContactP
         for item in conversations:
             lead_name = item.lead.name if item.lead else "Lead"
             conversation_rows += (
-                "<tr><td>" + str(item.id) + "</td><td>" + clean_text(lead_name, 120)
-                + "</td><td>" + CHANNEL_LABELS.get(item.channel, item.channel)
-                + "</td><td>" + clean_text(item.status, 60) + "</td></tr>"
+                "<tr><td>" + str(item.id) + "</td><td>" + html.escape(clean_text(lead_name, 120))
+                + "</td><td>" + html.escape(CHANNEL_LABELS.get(item.channel, item.channel))
+                + "</td><td>" + html.escape(clean_text(item.status, 60)) + "</td></tr>"
             )
         if not conversation_rows:
             conversation_rows = "<tr><td colspan='4'>Nenhuma conversa vinculada.</td></tr>"
