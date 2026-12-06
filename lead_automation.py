@@ -49,6 +49,132 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
             "nextPageToken": None
         }
 
+
+    def execute_capture(campaign_id, actor_id):
+        """Executa uma leva com bloqueio da campanha para evitar duas buscas simultâneas."""
+        campaign = Campaign.query.filter_by(id=campaign_id).with_for_update().first()
+        if not campaign:
+            return {"ok": False, "message": "Campanha não encontrada."}
+        profile = {}
+        try:
+            profile = json.loads(campaign.target_profile or "{}")
+        except (ValueError, TypeError):
+            pass
+        state_data = read_state(campaign)
+        if profile.get("kind") != "VH_AUTO_CAPTURE":
+            return {"ok": False, "message": "Tipo de campanha inválido."}
+        if state_data.get("requires_opt_in"):
+            return {"ok": False, "message": "Esta campanha depende de formulário e consentimento."}
+        target = int(profile.get("target_count", 0))
+        captured = int(profile.get("captured_count", 0))
+        if captured >= target:
+            return {"ok": False, "message": "A meta desta captação já foi atingida."}
+        try:
+            result = places_search(
+                profile.get("search_query") or profile.get("category", ""),
+                profile.get("city", ""),
+                profile.get("state", ""),
+                min(100, max(1, target - captured))
+            )
+            places = result.get("places") or []
+            created = 0
+            duplicates = 0
+            for place in places:
+                place_id = clean_text(place.get("id"), 180)
+                display = place.get("displayName") or {}
+                name = clean_text(display.get("text"), 180)
+                if not place_id or not name:
+                    continue
+                exists = Lead.query.filter_by(external_lead_id=place_id).first()
+                if exists:
+                    duplicates += 1
+                    continue
+                raw_phone = place.get("internationalPhoneNumber") or place.get("nationalPhoneNumber")
+                phone = normalize_phone(raw_phone)
+                details = {
+                    "place_id": place_id,
+                    "address": place.get("formattedAddress"),
+                    "phone": raw_phone,
+                    "website": place.get("websiteUri"),
+                    "primary_type": (place.get("primaryTypeDisplayName") or {}).get("text"),
+                    "source_url": place.get("sourceUrl"),
+                    "latitude": place.get("latitude"),
+                    "longitude": place.get("longitude")
+                }
+                lead = Lead(
+                    company_id=None,
+                    name=name,
+                    email=None,
+                    phone=phone or None,
+                    city=profile.get("city"),
+                    state=profile.get("state"),
+                    modality=profile.get("category"),
+                    campaign_id=campaign.id,
+                    external_lead_id=place_id,
+                    vertical=profile.get("category"),
+                    qualification_data=json.dumps(details, ensure_ascii=False),
+                    quality_score=0,
+                    status="Novo",
+                    source="OpenStreetMap — dados empresariais públicos",
+                    notes="Dados empresariais públicos para triagem. Consentimento para contato não presumido; validar base legal antes de qualquer abordagem.",
+                    consent_contact=False,
+                    consent_share=False,
+                    consent_text="Dados públicos consultados via OpenStreetMap. Nenhum consentimento presumido.",
+                    created_at=utc_now(),
+                    updated_at=utc_now(),
+                )
+                db.session.add(lead)
+                created += 1
+                if captured + created >= target:
+                    break
+            profile["captured_count"] = captured + created
+            profile["duplicate_count"] = int(profile.get("duplicate_count", 0)) + duplicates
+            profile["valid_count"] = profile["captured_count"]
+            state_data["pages"] = int(state_data.get("pages", 0)) + 1
+            state_data["next_page_token"] = result.get("nextPageToken")
+            state_data["last_error"] = None
+            state_data["last_attempt_at"] = utc_now().isoformat()
+            state_data["retry_available"] = bool(created == 0 and not result.get("nextPageToken"))
+            campaign.target_profile = json.dumps(profile, ensure_ascii=False)
+            campaign.qualification_questions = json.dumps(state_data, ensure_ascii=False)
+            if profile["captured_count"] >= target:
+                campaign.status = "Concluída"
+            elif state_data["next_page_token"]:
+                campaign.status = "Aguardando próxima busca"
+            elif created == 0:
+                campaign.status = "Aguardando nova tentativa"
+            else:
+                campaign.status = "Fonte esgotada"
+            campaign.updated_at = utc_now()
+            audit(
+                "CAPTACAO_AUTOMATICA_EXECUTADA",
+                "{} novos; {} duplicados; meta {}".format(created, duplicates, target),
+                company_id=None,
+                user_id=actor_id
+            )
+            db.session.commit()
+            return {
+                "ok": True,
+                "created": created,
+                "duplicates": duplicates,
+                "target": target,
+                "message": "{} novos leads; {} duplicados ignorados.".format(created, duplicates)
+            }
+        except Exception as exc:
+            db.session.rollback()
+            campaign = db.session.get(Campaign, campaign_id)
+            if campaign:
+                state_data = read_state(campaign)
+                state_data["last_error"] = str(exc)[:500]
+                state_data["last_attempt_at"] = utc_now().isoformat()
+                state_data["retry_available"] = True
+                campaign.qualification_questions = json.dumps(state_data, ensure_ascii=False)
+                campaign.status = "Erro na fonte"
+                campaign.updated_at = utc_now()
+                audit("CAPTACAO_AUTOMATICA_FALHOU", str(exc)[:500], company_id=None, user_id=actor_id)
+                db.session.commit()
+            return {"ok": False, "message": "Falha na fonte de pesquisa: {}".format(str(exc)[:300])}
+
     @app.route("/master/captacao-automatica", methods=["GET", "POST"])
     @roles_required(ROLE_MASTER)
     def master_lead_automation():
@@ -113,6 +239,11 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
                   "{} — meta {} — {}".format(category, target, region),
                   company_id=None, user_id=actor.id)
             db.session.commit()
+            result = execute_capture(campaign.id, actor.id)
+            if result.get("ok"):
+                flash("Primeira busca automática concluída: " + result.get("message", ""), "success" if result.get("created") else "warning")
+            else:
+                flash("Funil criado, mas a primeira busca falhou: " + result.get("message", ""), "warning")
             return redirect(url_for("master_lead_automation", campaign_id=campaign.id))
 
         selected_id = request.args.get("campaign_id", type=int)
@@ -145,7 +276,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
             pct = min(100, int(count * 100 / target)) if target else 0
             pages_done = int(state_data.get("pages", 0))
             requires_opt_in = bool(state_data.get("requires_opt_in"))
-            can_run = count < target and not requires_opt_in and (pages_done == 0 or bool(state_data.get("next_page_token")))
+            can_run = count < target and not requires_opt_in and (pages_done == 0 or bool(state_data.get("next_page_token")) or bool(state_data.get("retry_available")))
             if requires_opt_in:
                 action_html = (
                     "<p class='flash warning'>Este nicho exige captação de pessoas interessadas por formulário ou campanha com consentimento. "
@@ -272,106 +403,9 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
     @app.route("/master/captacao-automatica/<int:campaign_id>/executar", methods=["POST"])
     @roles_required(ROLE_MASTER)
     def run_master_lead_automation(campaign_id):
-        campaign = db.session.get(Campaign, campaign_id)
-        if not campaign:
-            abort(404)
-        profile = {}
-        state_data = read_state(campaign)
-        try:
-            profile = json.loads(campaign.target_profile or "{}")
-        except (ValueError, TypeError):
-            pass
-        if profile.get("kind") != "VH_AUTO_CAPTURE":
-            abort(404)
-        target = int(profile.get("target_count", 0))
-        captured = int(profile.get("captured_count", 0))
-        if captured >= target:
-            flash("A meta desta captação já foi atingida.", "info")
-            return redirect(url_for("master_lead_automation", campaign_id=campaign.id))
-        try:
-            result = places_search(
-                profile.get("search_query") or profile.get("category", ""),
-                profile.get("city", ""),
-                profile.get("state", ""),
-                min(100, max(1, target - captured))
-            )
-            places = result.get("places") or []
-            created = 0
-            duplicates = 0
-            for place in places:
-                place_id = clean_text(place.get("id"), 180)
-                display = place.get("displayName") or {}
-                name = clean_text(display.get("text"), 180)
-                if not place_id or not name:
-                    continue
-                exists = Lead.query.filter_by(external_lead_id=place_id).first()
-                if exists:
-                    duplicates += 1
-                    continue
-                phone = normalize_phone(
-                    place.get("internationalPhoneNumber")
-                    or place.get("nationalPhoneNumber")
-                )
-                details = {
-                    "place_id": place_id,
-                    "address": place.get("formattedAddress"),
-                    "phone": place.get("internationalPhoneNumber") or place.get("nationalPhoneNumber"),
-                    "website": place.get("websiteUri"),
-                    "primary_type": (place.get("primaryTypeDisplayName") or {}).get("text"),
-                }
-                lead = Lead(
-                    company_id=None,
-                    name=name,
-                    email=None,
-                    phone=phone or None,
-                    city=profile.get("city"),
-                    state=profile.get("state"),
-                    modality=profile.get("category"),
-                    campaign_id=campaign.id,
-                    external_lead_id=place_id,
-                    vertical=profile.get("category"),
-                    qualification_data=json.dumps(details, ensure_ascii=False),
-                    quality_score=0,
-                    status="Novo",
-                    source="OpenStreetMap — dados empresariais públicos",
-                    notes="Prospecção B2B. Consentimento para contato não informado; verificar base legal e regras aplicáveis antes de qualquer abordagem.",
-                    consent_contact=False,
-                    consent_share=False,
-                    consent_text="Dados empresariais públicos consultados via OpenStreetMap. Nenhum consentimento presumido.",
-                    created_at=utc_now(),
-                    updated_at=utc_now(),
-                )
-                db.session.add(lead)
-                created += 1
-                if captured + created >= target:
-                    break
-            profile["captured_count"] = captured + created
-            profile["duplicate_count"] = int(profile.get("duplicate_count", 0)) + duplicates
-            profile["valid_count"] = profile["captured_count"]
-            state_data["pages"] = int(state_data.get("pages", 0)) + 1
-            state_data["next_page_token"] = result.get("nextPageToken")
-            state_data["last_error"] = None
-            campaign.target_profile = json.dumps(profile, ensure_ascii=False)
-            campaign.qualification_questions = json.dumps(state_data, ensure_ascii=False)
-            campaign.status = "Concluída" if profile["captured_count"] >= target else (
-                "Aguardando próxima busca" if state_data["next_page_token"] else "Fonte esgotada"
-            )
-            campaign.updated_at = utc_now()
-            audit("CAPTACAO_AUTOMATICA_EXECUTADA",
-                  "{} novos; {} duplicados; meta {}".format(created, duplicates, target),
-                  company_id=None, user_id=current_user().id)
-            db.session.commit()
-            if created == 0 and not state_data.get("next_page_token") and profile["captured_count"] < target:
-                flash("A fonte não retornou novos estabelecimentos nesta pesquisa. A meta pode não ser atingida.", "warning")
-            else:
-                flash("{} novos leads empresariais adicionados ao funil. Meta: {}.".format(created, target), "success")
-        except Exception as exc:
-            db.session.rollback()
-            campaign = db.session.get(Campaign, campaign_id)
-            state_data = read_state(campaign)
-            state_data["last_error"] = str(exc)
-            campaign.qualification_questions = json.dumps(state_data, ensure_ascii=False)
-            campaign.status = "Erro na fonte"
-            db.session.commit()
-            flash(str(exc), "warning")
+        result = execute_capture(campaign_id, current_user().id)
+        flash(
+            result.get("message", "Execução concluída.") if result.get("ok") else result.get("message", "Não foi possível executar a captação."),
+            "success" if result.get("ok") and result.get("created") else "warning"
+        )
         return redirect(url_for("master_lead_automation", campaign_id=campaign_id))
