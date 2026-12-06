@@ -63,6 +63,10 @@ def register_whatsapp_cloud(app, db, Lead, MessageQueue,
         lead = db.session.get(Lead, int(lead_id))
         if not lead:
             return {"ok": False, "status": "LEAD_NAO_ENCONTRADO"}
+        # Este envio é exclusivo para interessados na própria plataforma Vértika.
+        # Nunca usar a integração institucional para leads pertencentes a clientes.
+        if lead.company_id is not None or lead.source != "Formulário público":
+            return {"ok": False, "status": "FORA_DO_ESCOPO_INSTITUCIONAL"}
 
         preference = MessageContactPreference.query.filter_by(
             lead_id=lead.id
@@ -193,9 +197,12 @@ def register_whatsapp_cloud(app, db, Lead, MessageQueue,
                     if duplicate:
                         continue
                     try:
-                        lead = Lead.query.filter_by(phone=sender).order_by(
-                            Lead.created_at.desc()
-                        ).first()
+                        # Isola o canal institucional: não vincula mensagens
+                        # recebidas a leads de empresas clientes, mesmo que o
+                        # telefone coincida. Só procura contatos da Vértika.
+                        lead = Lead.query.filter_by(
+                            phone=sender, company_id=None
+                        ).order_by(Lead.created_at.desc()).first()
                         contact = contacts.get(str(message.get("from") or ""), {})
                         profile = contact.get("profile") or {}
                         sender_name = clean_text(profile.get("name"), 180)
