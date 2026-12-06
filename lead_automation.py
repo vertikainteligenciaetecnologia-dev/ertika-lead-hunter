@@ -1,7 +1,7 @@
-"""Captação automática por nicho para o Vértika Lead Hunter.
+"""Captação automática por nicho via OpenStreetMap para o Vértika Lead Hunter.
 
-Usa a API oficial Google Places Text Search (New) para descobrir empresas
-com dados empresariais públicos. Não presume consentimento para contato.
+Consulta Nominatim/Photon e Overpass, sem chave de API. Importa dados
+empresariais públicos para triagem, sem presumir consentimento para contato.
 Cada solicitação vira uma Campaign independente, funcionando como funil.
 """
 import json
@@ -193,7 +193,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
             except (ValueError, TypeError):
                 target = 0
             if not category or not city or not state or not 1 <= target <= 100:
-                flash("Informe categoria, cidade, estado e quantidade entre 1 e 500.", "warning")
+                flash("Informe categoria, cidade, estado e quantidade entre 1 e 100.", "warning")
                 return redirect(url_for("master_lead_automation"))
             region = city + " - " + state
             query = clean_text(request.form.get("search_terms"), 250)
@@ -382,6 +382,7 @@ def register_lead_automation(app, db, Campaign, Lead, current_user, page,
         <div class="panel">
           <h3>Nova captação por nicho</h3>
           <p class="muted">Cada solicitação cria um funil próprio, separado por categoria e região.</p>
+          <p class="flash success">Fonte: OpenStreetMap. Esta captação não exige chave de API. Os serviços públicos de mapas podem aplicar limites temporários.</p>
           <form method="post">
             {csrf}
             <label>Categoria</label>
