@@ -12,7 +12,7 @@ from flask import request, redirect, url_for, abort, flash
 from sqlalchemy import or_
 
 
-def register_messaging_center(app, db, Lead, User, current_user, current_company,
+def register_messaging_center(app, db, Lead, User, MessageQueue, MessageContactPreference, current_user, current_company,
                               roles_required, page, csrf_field, clean_text,
                               utc_now, audit, ROLE_MASTER, ROLE_ADMIN,
                               ROLE_COLLABORATOR):
@@ -40,20 +40,6 @@ def register_messaging_center(app, db, Lead, User, current_user, current_company
         created_at = db.Column(db.DateTime, default=utc_now)
         lead = db.relationship("Lead")
 
-    class MessagingEvent(db.Model):
-        __tablename__ = "messaging_events"
-        id = db.Column(db.Integer, primary_key=True)
-        company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=True, index=True)
-        lead_id = db.Column(db.Integer, db.ForeignKey("leads.id"), index=True)
-        channel = db.Column(db.String(30), nullable=False)
-        direction = db.Column(db.String(12), nullable=False, default="OUT")
-        status = db.Column(db.String(40), nullable=False, default="AGUARDANDO_AUTORIZACAO")
-        body = db.Column(db.Text, nullable=False)
-        provider_message_id = db.Column(db.String(180))
-        consent_evidence = db.Column(db.Text)
-        created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
-        created_at = db.Column(db.DateTime, default=utc_now)
-        lead = db.relationship("Lead")
 
     CHANNELS = ("WHATSAPP", "INSTAGRAM", "MESSENGER")
     CHANNEL_LABELS = {
@@ -83,14 +69,14 @@ def register_messaging_center(app, db, Lead, User, current_user, current_company
         configs = MessagingChannelConfig.query.filter_by(company_id=company_id).all()
         config_map = {c.channel: c for c in configs}
         if actor.role == ROLE_MASTER:
-            events = MessagingEvent.query.order_by(MessagingEvent.created_at.desc()).limit(40).all()
+            events = MessageQueue.query.order_by(MessageQueue.created_at.desc()).limit(40).all()
             conversations = MessagingConversation.query.order_by(MessagingConversation.created_at.desc()).limit(40).all()
         else:
             allowed_ids = [row.id for row in visible_leads_query(actor).with_entities(Lead.id).all()]
-            events = MessagingEvent.query.filter(
-                MessagingEvent.company_id == company_id,
-                MessagingEvent.lead_id.in_(allowed_ids) if allowed_ids else (Lead.id == -1)
-            ).order_by(MessagingEvent.created_at.desc()).limit(40).all()
+            events = MessageQueue.query.filter(
+                MessageQueue.company_id == company_id,
+                MessageQueue.lead_id.in_(allowed_ids) if allowed_ids else (MessageQueue.id == -1)
+            ).order_by(MessageQueue.created_at.desc()).limit(40).all()
             conversations = MessagingConversation.query.filter(
                 MessagingConversation.company_id == company_id,
                 MessagingConversation.lead_id.in_(allowed_ids) if allowed_ids else (Lead.id == -1)
@@ -232,5 +218,5 @@ def register_messaging_center(app, db, Lead, User, current_user, current_company
     return {
         "MessagingChannelConfig": MessagingChannelConfig,
         "MessagingConversation": MessagingConversation,
-        "MessagingEvent": MessagingEvent,
+        "MessageQueue": MessageQueue,
     }
