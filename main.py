@@ -1111,12 +1111,38 @@ small, .muted { color: var(--muted); }
 }
 
 .main {
-    flex: 1;
+    flex: 1 1 auto;
     min-width: 0;
-    width: 100%;
+    width: calc(100% - 248px);
     max-width: none;
-    padding: 32px clamp(20px, 3vw, 48px);
+    padding: 32px clamp(20px, 3vw, 52px);
 }
+.layout { width: 100%; }
+.nav-group {
+    margin: 7px 0;
+    border: 1px solid rgba(255,255,255,.09);
+    border-radius: 11px;
+    overflow: hidden;
+    background: rgba(255,255,255,.025);
+}
+.nav-group summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 13px 14px;
+    color: #eef5fc;
+    font-size: 13px;
+    font-weight: 800;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.nav-group summary::-webkit-details-marker { display: none; }
+.nav-group summary:after { content: "+"; color: var(--gold2); font-size: 18px; }
+.nav-group[open] summary:after { content: "−"; }
+.nav-group[open] summary { background: rgba(255,255,255,.055); }
+.nav-group-links { padding: 4px 7px 8px; }
+.nav-group .side-link { min-height: 39px; padding: 9px 11px; margin: 2px 0; }
+
 .nav-group {
     margin: 7px 0;
     border: 1px solid rgba(255,255,255,.09);
@@ -1549,51 +1575,88 @@ def page(title, content, user=None):
         nav_groups = [
             ("Início", [("Painel", "dashboard")]),
             ("Comercial", [
-                ("Leads", "leads"),
-                ("Agenda de retornos", "followup_agenda"),
-                ("Calculadora", "basic_calculator"),
-                ("Calculadora de redução de juros", "interest_calculator"),
-                ("Pesquisa global", "global_search")
+                ("Leads", "leads"), ("Agenda de retornos", "followup_agenda"),
+                ("Distribuição inteligente", "routing"), ("Indicadores e gráficos", "indicators")
             ]),
             ("Gestão", [
-                ("Empresas", "companies"),
-                ("Usuários", "users"),
-                ("Contratos", "contracts"),
-                ("Planos da plataforma", "pricing_plans"),
-                ("Editar planos", "manage_pricing_plans")
+                ("Empresas", "companies"), ("Usuários", "users"),
+                ("Contratos", "contracts"), ("Equipe e jornada", "team_attendance"),
+                ("Acessos e tempo logado", "team_access_monitor"), ("Vendas da equipe", "team_sales")
             ]),
             ("Financeiro", [
-                ("Financeiro", "finance"),
-                ("Lançamentos financeiros", "financial_entries"),
-                ("Pré-fechamento mensal", "financial_closing"),
-                ("Relatórios diários", "daily_reports")
+                ("Financeiro", "finance"), ("Lançamentos financeiros", "financial_entries"),
+                ("Pré-fechamento mensal", "financial_closing"), ("Relatórios diários", "daily_reports")
             ]),
             ("Marketing e crescimento", [
-                ("Marketing e tráfego", "marketing_dashboard"),
-                ("Campanhas", "campaigns"),
-                ("Distribuição inteligente", "routing"),
+                ("Marketing e tráfego", "marketing_dashboard"), ("Campanhas", "campaigns"),
                 ("Captação automática", "master_lead_automation"),
                 ("Captação por intenção", "master_intent_capture")
             ]),
             ("Inteligência e sistema", [
-                ("Segundo cérebro", "second_brain"),
-                ("Integrações", "integrations"),
-                ("Auditoria", "audit_page"),
-                ("Dados da Vértika", "master_vertika_profile"),
+                ("Segundo cérebro", "second_brain"), ("Integrações", "integrations"),
+                ("Auditoria", "audit_page"), ("Planos da plataforma", "pricing_plans"),
+                ("Editar planos", "manage_pricing_plans"),
+                ("Calculadora", "basic_calculator"),
+                ("Calculadora de redução de juros", "interest_calculator"),
+                ("Dados da Vértika", "master_vertika_profile"), ("Central de Ajuda", "help_center")
+            ])
+        ]
+    elif user.role == ROLE_ADMIN:
+        nav_groups = [
+            ("Início", [("Painel", "dashboard"), ("Indicadores e gráficos", "indicators")]),
+            ("Comercial", [
+                ("Leads", "leads"), ("Distribuir leads", "company_distribute_leads"),
+                ("Funil da empresa", "company_funnel"), ("Agenda de retornos", "followup_agenda"),
+                ("Campanhas", "campaigns")
+            ]),
+            ("Equipe", [
+                ("Colaboradores", "users"), ("Controle de ponto", "team_attendance"),
+                ("Acessos e tempo logado", "team_access_monitor"), ("Vendas da equipe", "team_sales")
+            ]),
+            ("Financeiro", [
+                ("Financeiro", "finance"), ("Lançamentos financeiros", "financial_entries"),
+                ("Pré-fechamento mensal", "financial_closing"),
+                ("Cobranças dos clientes", "customer_charges")
+            ]),
+            ("Inteligência e ferramentas", [
+                ("Segundo cérebro", "second_brain"), ("Marketing e tráfego", "marketing_dashboard"),
+                ("Contratos", "contracts"), ("Planos da plataforma", "pricing_plans"),
+                ("Calculadora", "basic_calculator"),
+                ("Calculadora de redução de juros", "interest_calculator"),
                 ("Central de Ajuda", "help_center")
             ])
         ]
-        nav = ""
-        for group_title, group_items in nav_groups:
-            links = "".join(nav_link(label, endpoint) for label, endpoint in group_items)
-            is_active_group = any(request.endpoint == endpoint for _, endpoint in group_items)
-            nav += (
-                '<details class="nav-group"' + (' open' if is_active_group else '') + '>'
-                '<summary>' + html.escape(group_title) + '</summary>'
-                '<div class="nav-group-links">' + links + '</div></details>'
-            )
     else:
-        nav = "".join(nav_link(label, endpoint) for label, endpoint in nav_items)
+        nav_groups = [
+            ("Início", [("Painel", "dashboard"), ("Indicadores e gráficos", "indicators")]),
+            ("Minha rotina", [
+                ("Minha carteira de leads", "collaborator_my_leads"),
+                ("Leads disponíveis", "available_leads"),
+                ("Agenda de retornos", "followup_agenda"),
+                ("Meu controle de ponto", "collaborator_time_clock")
+            ]),
+            ("Ferramentas", [
+                ("Segundo cérebro", "second_brain"), ("Calculadora", "basic_calculator"),
+                ("Calculadora de redução de juros", "interest_calculator"),
+                ("Central de Ajuda", "help_center")
+            ])
+        ]
+
+    nav = ""
+    for group_title, group_items in nav_groups:
+        links = "".join(
+            nav_link(label, endpoint)
+            for label, endpoint in group_items
+            if endpoint in app.view_functions
+        )
+        is_active_group = any(
+            request.endpoint == endpoint for _, endpoint in group_items
+        )
+        nav += (
+            '<details class="nav-group"' + (' open' if is_active_group else '') + '>'
+            '<summary>' + html.escape(group_title) + '</summary>'
+            '<div class="nav-group-links">' + links + '</div></details>'
+        )
 
     company = current_company()
     company_name = (company.trade_name or company.name) if company else "Gestão global"
@@ -5245,7 +5308,8 @@ def financial_closing():
         summary=summary_rows,
         steps=calc_steps,
         warnings=warnings,
-        approval=approval
+        approval=approval,
+        csrf=csrf_field()
     )
     return page("Pré-fechamento financeiro", content, actor)
 
@@ -6118,24 +6182,31 @@ def marketing_dashboard():
 @roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
 def second_brain():
     actor = current_user()
+    company_id = actor.company_id if actor.role != ROLE_MASTER else (
+        safe_int(request.form.get("company_id")) or None
+        if request.method == "POST" else safe_int(request.args.get("company_id"))
+    )
 
     if request.method == "POST":
-        if actor.role != ROLE_MASTER:
-            abort(403)
-
         title = clean_text(request.form.get("title"), 180)
         content_text = clean_text(request.form.get("content"), 6000)
-        category = clean_text(request.form.get("category"), 80) or "Decisão"
+        category = clean_text(request.form.get("category"), 80) or "Aprendizado"
         source_kind = clean_text(request.form.get("source_kind"), 40) or "Registro no CRM"
         visibility = clean_text(request.form.get("visibility"), 30)
-        company_id = safe_int(request.form.get("company_id")) or None
-        if not title or not content_text:
-            flash("Informe título e conteúdo do conhecimento.", "warning")
-            return redirect(url_for("second_brain"))
-        if visibility not in ("MASTER_ONLY", "ADMINS", "SELECTED"):
-            flash("Nível de compartilhamento inválido.", "warning")
-            return redirect(url_for("second_brain"))
 
+        allowed_visibility = {
+            ROLE_MASTER: ("MASTER_ONLY", "ADMINS", "TEAM", "SELECTED", "PRIVATE"),
+            ROLE_ADMIN: ("ADMINS", "TEAM", "SELECTED", "PRIVATE"),
+            ROLE_COLLABORATOR: ("TEAM", "PRIVATE")
+        }
+        if not title or not content_text:
+            flash("Preencha o título e o conteúdo para salvar o conhecimento.", "warning")
+            return redirect(url_for("second_brain"))
+        if visibility not in allowed_visibility.get(actor.role, ()):
+            flash("Escolha uma opção de compartilhamento permitida para seu perfil.", "warning")
+            return redirect(url_for("second_brain"))
+        if actor.role != ROLE_MASTER:
+            company_id = actor.company_id
         if company_id and not db.session.get(Company, company_id):
             abort(400, description="Empresa não encontrada.")
 
@@ -6154,11 +6225,8 @@ def second_brain():
                 q = q.filter(User.company_id == company_id)
             shared_ids = [u.id for u in q.all()]
             if not shared_ids:
-                flash("Selecione ao menos um administrador ou colaborador ativo autorizado.", "warning")
+                flash("Selecione pelo menos uma pessoa ativa da empresa.", "warning")
                 return redirect(url_for("second_brain"))
-
-        if visibility == "MASTER_ONLY":
-            shared_ids = []
 
         entry = SecondBrainEntry(
             company_id=company_id,
@@ -6180,44 +6248,89 @@ def second_brain():
             user_id=actor.id
         )
         db.session.commit()
-        flash("Conhecimento registrado com o nível de privacidade escolhido.", "success")
+        flash("Conhecimento salvo. As pessoas autorizadas já podem consultá-lo.", "success")
         return redirect(url_for("second_brain"))
 
-    query = SecondBrainEntry.query.filter_by(active=True)
+    base = SecondBrainEntry.query.filter_by(active=True)
     if actor.role == ROLE_MASTER:
-        entries = query.order_by(SecondBrainEntry.created_at.desc()).limit(500).all()
+        entries = base.order_by(SecondBrainEntry.created_at.desc()).limit(500).all()
     else:
-        if not actor.company_id:
-            entries = []
-        else:
-            query = query.filter(
-                or_(
-                    SecondBrainEntry.company_id == actor.company_id,
-                    SecondBrainEntry.company_id.is_(None)
-                ),
-                SecondBrainEntry.visibility.in_(["ADMINS", "SELECTED"])
-            )
-            candidates = query.order_by(SecondBrainEntry.created_at.desc()).limit(1000).all()
-            entries = []
-            for item in candidates:
-                if item.visibility == "ADMINS" and actor.role == ROLE_ADMIN:
-                    entries.append(item)
-                elif item.visibility == "SELECTED":
-                    try:
-                        shared_ids = json.loads(item.shared_user_ids_json or "[]")
-                    except (ValueError, TypeError):
-                        shared_ids = []
-                    if actor.id in shared_ids:
-                        entries.append(item)
+        base = base.filter(SecondBrainEntry.company_id == actor.company_id)
+        candidates = base.order_by(SecondBrainEntry.created_at.desc()).limit(1000).all()
+        entries = []
+        for item in candidates:
+            visible = item.created_by == actor.id or item.visibility == "TEAM"
+            if item.visibility == "ADMINS" and actor.role == ROLE_ADMIN:
+                visible = True
+            if item.visibility == "SELECTED":
+                try:
+                    visible = actor.id in json.loads(item.shared_user_ids_json or "[]")
+                except (TypeError, ValueError):
+                    visible = False
+            if item.visibility == "PRIVATE":
+                visible = item.created_by == actor.id
+            if visible:
+                entries.append(item)
+
+    company_options = ""
+    user_options = ""
+    if actor.role == ROLE_MASTER:
+        companies = Company.query.filter_by(active=True).order_by(Company.name).all()
+        company_options = '<option value="">Conhecimento global (MASTER)</option>' + "".join(
+            '<option value="{}">{}</option>'.format(c.id, html.escape(c.trade_name or c.name))
+            for c in companies
+        )
+        selected_company = safe_int(request.args.get("company_id"))
+        user_query = User.query.filter(
+            User.active.is_(True),
+            User.role.in_([ROLE_ADMIN, ROLE_COLLABORATOR])
+        )
+        if selected_company:
+            user_query = user_query.filter(User.company_id == selected_company)
+        user_options = "".join(
+            '<option value="{}">{}</option>'.format(
+                u.id, html.escape("{} — {}".format(u.name, u.company.name if u.company else "Sem empresa"))
+            ) for u in user_query.order_by(User.name.asc()).all()
+        )
+    elif actor.role == ROLE_ADMIN:
+        users = User.query.filter(
+            User.company_id == actor.company_id, User.active.is_(True),
+            User.role == ROLE_COLLABORATOR
+        ).order_by(User.name.asc()).all()
+        user_options = "".join(
+            '<option value="{}">{}</option>'.format(u.id, html.escape(u.name))
+            for u in users
+        )
+
+    if actor.role == ROLE_MASTER:
+        visibility_options = (
+            '<option value="MASTER_ONLY">Somente MASTER</option>'
+            '<option value="ADMINS">Compartilhar com administradores</option>'
+            '<option value="TEAM">Compartilhar com toda a empresa</option>'
+            '<option value="SELECTED">Compartilhar com pessoas selecionadas</option>'
+            '<option value="PRIVATE">Somente eu</option>'
+        )
+    elif actor.role == ROLE_ADMIN:
+        visibility_options = (
+            '<option value="TEAM">Compartilhar com toda a equipe da empresa</option>'
+            '<option value="ADMINS">Somente administradores da empresa</option>'
+            '<option value="SELECTED">Compartilhar com pessoas selecionadas</option>'
+            '<option value="PRIVATE">Somente eu</option>'
+        )
+    else:
+        visibility_options = (
+            '<option value="PRIVATE">Somente eu</option>'
+            '<option value="TEAM">Compartilhar com toda a equipe da empresa</option>'
+        )
 
     cards = ""
     for item in entries:
         cards += """
-        <div class="panel">
+        <article class="panel">
           <div class="muted">{category} · {source} · {created}</div>
           <h3>{title}</h3>
           <p style="white-space:pre-wrap">{content}</p>
-        </div>
+        </article>
         """.format(
             category=html.escape(item.category or "Conhecimento"),
             source=html.escape(item.source_kind or "Registro no CRM"),
@@ -6226,74 +6339,85 @@ def second_brain():
             content=html.escape(item.content)
         )
 
-    editor = ""
-    if actor.role == ROLE_MASTER:
-        companies = Company.query.filter_by(active=True).order_by(Company.name).all()
-        company_options = '<option value="">Conhecimento global (MASTER)</option>' + "".join(
-            '<option value="{}">{}</option>'.format(c.id, html.escape(c.name))
-            for c in companies
-        )
-        user_options = "".join(
-            '<option value="{}">{}</option>'.format(
-                u.id,
-                html.escape("{} — {}".format(
-                    u.name, u.company.name if u.company else "Sem empresa"
-                ))
-            )
-            for u in User.query.filter(
-                User.active.is_(True),
-                User.role.in_([ROLE_ADMIN, ROLE_COLLABORATOR])
-            ).order_by(User.name.asc()).all()
-        )
-        editor = """
-        <div class="panel">
-          <h3>Registrar decisão ou conhecimento</h3>
-          <p>Registre critérios e decisões observados no CRM. Inferências e sugestões devem ser revisadas antes de virarem regras operacionais.</p>
-          <form method="post">
-            {csrf}
-            <label>Título</label><input name="title" maxlength="180" required>
-            <label>Categoria</label>
-            <select name="category"><option>Decisão</option><option>Critério de atendimento</option><option>Preferência</option><option>Procedimento</option><option>Aprendizado</option></select>
-            <label>Origem</label>
-            <select name="source_kind"><option>Registro no CRM</option><option>Decisão da MASTER</option><option>Revisão manual</option></select>
-            <label>Empresa relacionada</label><select name="company_id">{companies}</select>
-            <label>Conteúdo e contexto</label><textarea name="content" maxlength="6000" required></textarea>
-            <label>Privacidade</label>
-            <select name="visibility" id="brain-visibility">
-              <option value="MASTER_ONLY">Somente MASTER</option>
-              <option value="ADMINS">Compartilhar com administradores</option>
-              <option value="SELECTED">Compartilhar com usuários selecionados</option>
-            </select>
-            <div id="brain-users" hidden>
-              <label>Usuários autorizados</label><select name="shared_user_ids" multiple size="6">{users}</select>
-            </div>
-            <button class="btn btn-primary" type="submit">Salvar conhecimento</button>
-          </form>
-          <script>
-          (function(){
-            var v=document.getElementById('brain-visibility');
-            var box=document.getElementById('brain-users');
-            function sync(){box.hidden=v.value!=='SELECTED';}
-            v.addEventListener('change',sync);sync();
-          })();
-          </script>
+    company_field = (
+        '<label>Empresa relacionada</label><select name="company_id">{}</select>'.format(company_options)
+        if actor.role == ROLE_MASTER else
+        '<input type="hidden" name="company_id" value="{}">'.format(actor.company_id or "")
+    )
+    selected_field = ""
+    if actor.role in (ROLE_MASTER, ROLE_ADMIN):
+        selected_field = """
+        <div id="brain-users" hidden>
+          <label>Pessoas autorizadas</label>
+          <select name="shared_user_ids" multiple size="5">{}</select>
+          <small>Use Ctrl ou toque para selecionar mais de uma pessoa.</small>
         </div>
-        """.format(
-            csrf=csrf_field(),
-            companies=company_options,
-            users=user_options
-        )
+        """.format(user_options)
 
-    email_notice = """
-    <div class="panel">
-      <h3>Integração de e-mail</h3>
-      <p>A leitura de e-mails ainda não está conectada. Nenhuma caixa postal está sendo acessada. Essa função só será habilitada depois de você autorizar a conta e definir quais mensagens ou pastas poderão ser consultadas.</p>
-    </div>
-    """
-    content = editor + email_notice + cards
+    editor = """
+    <section class="panel">
+      <h3>Registrar conhecimento ou decisão</h3>
+      <p>Este espaço funciona dentro do CRM. Não precisa conectar e-mail nem outra ferramenta para registrar e consultar conhecimento.</p>
+      <form method="post">
+        {csrf}
+        <div class="grid">
+          <div><label>Título</label><input name="title" maxlength="180" required placeholder="Ex.: Como qualificar um lead"></div>
+          <div><label>Categoria</label><select name="category"><option>Aprendizado</option><option>Decisão</option><option>Critério de atendimento</option><option>Procedimento</option><option>Preferência</option></select></div>
+        </div>
+        <label>Origem</label>
+        <select name="source_kind"><option>Registro no CRM</option><option>Decisão da MASTER</option><option>Orientação da administração</option><option>Aprendizado da equipe</option><option>Revisão manual</option></select>
+        {company_field}
+        <label>Conteúdo e contexto</label><textarea name="content" maxlength="6000" rows="5" required placeholder="Descreva a decisão, orientação ou aprendizado..."></textarea>
+        <label>Quem pode consultar?</label>
+        <select name="visibility" id="brain-visibility">{visibility_options}</select>
+        {selected_field}
+        <button class="btn btn-primary" type="submit">Salvar no Segundo Cérebro</button>
+      </form>
+      <script>
+      (function(){{
+        var select=document.getElementById('brain-visibility');
+        var box=document.getElementById('brain-users');
+        if(!select||!box)return;
+        function sync(){{box.hidden=select.value!=='SELECTED';}}
+        select.addEventListener('change',sync);sync();
+      }})();
+      </script>
+    </section>
+    """.format(
+        csrf=csrf_field(), company_field=company_field,
+        visibility_options=visibility_options, selected_field=selected_field
+    )
+    search_term = clean_text(request.args.get("q"), 100).lower()
+    if search_term:
+        entries = [
+            item for item in entries
+            if search_term in (item.title or "").lower()
+            or search_term in (item.content or "").lower()
+            or search_term in (item.category or "").lower()
+        ]
+        cards = ""
+        for item in entries:
+            cards += """
+            <article class="panel"><div class="muted">{category} · {created}</div>
+            <h3>{title}</h3><p style="white-space:pre-wrap">{content}</p></article>
+            """.format(
+                category=html.escape(item.category or "Conhecimento"),
+                created=format_local_datetime(item.created_at),
+                title=html.escape(item.title), content=html.escape(item.content)
+            )
+    intro = """
+    <section class="panel">
+      <h3>Base interna de conhecimento</h3>
+      <p>Registre procedimentos, decisões e aprendizados. O acesso respeita o perfil, a empresa e o compartilhamento escolhido.</p>
+      <form method="get" style="display:flex;gap:10px;flex-wrap:wrap">
+        <input name="q" value="{q}" placeholder="Buscar no Segundo Cérebro" style="flex:1;min-width:220px">
+        <button class="btn btn-light" type="submit">Buscar conhecimento</button>
+      </form>
+    </section>
+    """.format(q=html.escape(search_term))
     if not entries:
-        content += '<div class="panel"><p class="muted">Nenhum conhecimento compartilhado com este perfil.</p></div>'
-    return page("Segundo cérebro", content, actor)
+        cards = '<section class="panel"><p class="muted">Ainda não há registros visíveis para este perfil. Use o formulário acima para cadastrar o primeiro conhecimento.</p></section>'
+    return page("Segundo cérebro", intro + editor + cards, actor)
 
 
 # ------------------------------------------------------------
