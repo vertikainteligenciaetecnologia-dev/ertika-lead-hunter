@@ -16,6 +16,7 @@ import hashlib
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from functools import wraps
 from urllib.parse import urlparse
 
@@ -107,8 +108,25 @@ MODALITIES = [
 # FUNÇÕES GERAIS
 # ------------------------------------------------------------
 
+# O banco continua armazenando timestamps em UTC, sem timezone,
+# para preservar compatibilidade com os registros existentes.
+# A apresentação ao usuário usa sempre o fuso oficial de São Paulo.
+SAO_PAULO_TZ = ZoneInfo("America/Sao_Paulo")
+
+
 def utc_now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def format_local_datetime(value, fmt="%d/%m/%Y %H:%M"):
+    if value is None:
+        return "-"
+    if isinstance(value, datetime):
+        # Os DateTime existentes no banco são UTC (naive).
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        value = value.astimezone(SAO_PAULO_TZ)
+    return value.strftime(fmt)
 
 
 def clean_text(value, limit=500):
@@ -2634,7 +2652,7 @@ def dashboard():
             name=html.escape(lead.name),
             modality=html.escape(lead.modality or "-"),
             status=lead_status_badge(lead.status),
-            created=lead.created_at.strftime("%d/%m/%Y")
+            created=format_local_datetime(lead.created_at, "%d/%m/%Y")
                 if lead.created_at else "-",
             url=url_for("lead_detail", lead_id=lead.id)
         )
@@ -2979,7 +2997,7 @@ def lead_detail(lead_id):
           <td>{notes}</td>
         </tr>
         """.format(
-            date=item.created_at.strftime("%d/%m/%Y %H:%M"),
+            date=format_local_datetime(item.created_at),
             channel=html.escape(item.channel or "-"),
             result=html.escape(item.result or "-"),
             notes=html.escape(item.notes or "-")
@@ -3106,7 +3124,7 @@ def lead_detail(lead_id):
         source=html.escape(lead.source or "-"),
         contact="Sim" if lead.consent_contact else "Não",
         share="Sim" if lead.consent_share else "Não",
-        created=lead.created_at.strftime("%d/%m/%Y %H:%M"),
+        created=format_local_datetime(lead.created_at),
         csrf=csrf_field(),
         notes=html.escape(lead.notes or ""),
         logs=log_rows,
@@ -5147,7 +5165,7 @@ def integrations():
     for source in records:
         action_label = "Desativar" if source.active else "Ativar"
         last_received = (
-            source.last_received_at.strftime("%d/%m/%Y %H:%M")
+            format_local_datetime(source.last_received_at)
             if source.last_received_at else "Ainda não recebeu"
         )
         rows += """
@@ -5284,7 +5302,7 @@ def audit_page():
           <td>{ip}</td>
         </tr>
         """.format(
-            date=item.created_at.strftime("%d/%m/%Y %H:%M")
+            date=format_local_datetime(item.created_at)
                 if item.created_at else "-",
             actor=html.escape(actor.name if actor else "Sistema"),
             action=html.escape(item.action),
@@ -5677,7 +5695,7 @@ def followup_agenda():
           <td>{channel}</td><td>{result}</td><td><a href="{url}">Abrir lead</a></td>
         </tr>
         """.format(
-            date=item.next_followup.strftime("%d/%m/%Y %H:%M"),
+            date=format_local_datetime(item.next_followup),
             lead=html.escape(lead.name),
             phone=html.escape(lead.phone or "-"),
             channel=html.escape(item.channel or "-"),
@@ -6547,11 +6565,11 @@ def contract_detail_content(contract, public_url=None):
     signature_rows = (
         "<tr><td>Empresa cliente</td><td>{}</td><td>{}</td></tr>".format(
             html.escape(contract.client_signer_name or "Pendente"),
-            contract.client_signed_at.strftime("%d/%m/%Y %H:%M UTC") if client_signed else "Pendente"
+            format_local_datetime(contract.client_signed_at) if client_signed else "Pendente"
         )
         + "<tr><td>Vértika/contratada</td><td>{}</td><td>{}</td></tr>".format(
             html.escape(contract.provider_signer_name or "Pendente"),
-            contract.provider_signed_at.strftime("%d/%m/%Y %H:%M UTC") if provider_signed else "Pendente"
+            format_local_datetime(contract.provider_signed_at) if provider_signed else "Pendente"
         )
     )
     client_sign_url = (
@@ -6609,8 +6627,8 @@ def contract_detail_content(contract, public_url=None):
         provider_doc=html.escape(contract.provider_document or "CNPJ/CPF a preencher"),
         status=html.escape(contract.status or "Rascunho"),
         amount=format_money(contract.amount),
-        start=contract.start_date.strftime("%d/%m/%Y") if contract.start_date else "-",
-        end=contract.end_date.strftime("%d/%m/%Y") if contract.end_date else "-",
+        start=format_local_datetime(contract.start_date, "%d/%m/%Y") if contract.start_date else "-",
+        end=format_local_datetime(contract.end_date, "%d/%m/%Y") if contract.end_date else "-",
         print_url=url_for("print_contract", contract_id=contract.id),
         client_sign_url=client_sign_url,
         whatsapp=html.escape(whatsapp_url, quote=True),
@@ -7360,7 +7378,7 @@ def pricing_plans():
                     if order.checkout_url and order.status == "PENDING" else "-"
                 )
                 orders += "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
-                    order.created_at.strftime("%d/%m/%Y %H:%M"),
+                    format_local_datetime(order.created_at),
                     format_money(order.amount),
                     html.escape(order.status),
                     link
@@ -7475,7 +7493,7 @@ def manage_pricing_plans():
             html.escape(plan.name if plan else "Plano"),
             format_money(order.amount),
             html.escape(order.status),
-            order.created_at.strftime("%d/%m/%Y %H:%M")
+            format_local_datetime(order.created_at)
         )
     content = forms + """
     <div class="panel">
