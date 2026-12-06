@@ -541,7 +541,9 @@ def register_team_operations(
           <h3>Como ler estes indicadores</h3>
           <p>Os números consideram somente os leads que seu perfil pode consultar. O gráfico de pizza mostra a participação de cada etapa no total; o funil permite abrir cada grupo para acompanhamento.</p>
         </section>
-        """.format(total=total, pie=pie, legend=legend, funnel=funnel)
+        """.replace("{total}", str(total)).replace("{pie}", pie).replace(
+            "{legend}", legend
+        ).replace("{funnel}", funnel)
         return page("Indicadores e gráficos", content, actor)
 
 
