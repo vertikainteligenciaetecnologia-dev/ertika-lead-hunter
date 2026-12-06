@@ -127,3 +127,14 @@ Objetivo: centralizar a comunicação da Vértika e das empresas atendidas, com 
 - Não há confirmação de Meta App criado, token, WhatsApp Cloud API, número registrado na API, conta Instagram profissional ou permissões de mensagens aprovadas.
 - Portanto, o sistema pode receber a implementação e preparar a interface, mas o envio real permanece desativado até a conexão oficial e a autorização da usuária.
 
+
+
+### Implementação inicial da Central de Atendimento — 05/12/2026
+- Criadas as tabelas `message_contact_preferences` e `message_queue` para registrar consentimento específico de WhatsApp, origem/UTMs e próximos passos por canal.
+- O formulário público único ganhou um opt-in de WhatsApp separado, opcional e desmarcado por padrão.
+- A origem de tráfego é capturada por `utm_source`, `utm_medium` e `utm_campaign`; `utm_source=instagram`, `facebook`, `messenger` ou `whatsapp` identifica o canal atribuído, sem presumir que isso autorize iniciar uma DM.
+- Ao receber um lead, o sistema prepara registros na fila. WhatsApp fica aguardando conexão oficial quando há opt-in; Instagram/Messenger ficam aguardando a pessoa iniciar a conversa; WhatsApp sem opt-in fica bloqueado.
+- Criada a tela `/central-atendimento`, disponível aos três perfis com filtro de empresa e atribuição de colaborador.
+- **Limite desta etapa:** não existe envio de mensagens, integração Meta, webhook de mensagens nem conexão de contas ativada. Nenhum disparo automático foi habilitado. A fila é apenas preparação/auditoria.
+- **Migração necessária:** as tabelas novas serão criadas pela rotina de migração do ambiente de staging (`RUN_DB_MIGRATIONS=true`). Não habilitar essa variável na produção.
+- **Validação pendente:** conferir deploy de staging, executar migração no banco de staging, testar o formulário e verificar isolamento MASTER/COMPANY_ADMIN/COLLABORATOR antes de considerar a etapa concluída.
