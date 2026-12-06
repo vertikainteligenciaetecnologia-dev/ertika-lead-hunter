@@ -461,6 +461,18 @@ class CampaignMetric(db.Model):
     created_at = db.Column(db.DateTime, default=utc_now)
 
 
+class DailyReport(db.Model):
+    __tablename__ = "daily_reports"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=True)
+    report_date = db.Column(db.Date, nullable=False)
+    content_json = db.Column(db.Text, nullable=False, default="{}")
+    email_status = db.Column(db.String(40), default="PENDENTE_DE_CONFIGURACAO")
+    generated_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
 class SecondBrainEntry(db.Model):
     __tablename__ = "second_brain_entries"
 
@@ -1404,6 +1416,7 @@ def navigation_items(user):
             ("Lançamentos financeiros", "financial_entries"),
             ("Pré-fechamento mensal", "financial_closing"),
             ("Marketing e tráfego", "marketing_dashboard"),
+            ("Relatórios diários", "daily_reports"),
             ("Distribuição", "routing"),
             ("Campanhas", "campaigns"),
             ("Captação automática", "master_lead_automation"),
@@ -6044,7 +6057,7 @@ def second_brain():
             entries = []
         else:
             query = query.filter(
-                db.or_(
+                or_(
                     SecondBrainEntry.company_id == actor.company_id,
                     SecondBrainEntry.company_id.is_(None)
                 ),
@@ -6147,6 +6160,218 @@ def second_brain():
     if not entries:
         content += '<div class="panel"><p class="muted">Nenhum conhecimento compartilhado com este perfil.</p></div>'
     return page("Segundo cérebro", content, actor)
+
+
+# ------------------------------------------------------------
+# RELATÓRIOS DIÁRIOS — HISTÓRICO NO CRM
+# O agendamento e o envio de e-mail só serão ativados após configuração
+# do horário e destinatário autorizados.
+# ------------------------------------------------------------
+
+def build_daily_report(report_date, company_id=None, assigned_user_id=None):
+    local_start = datetime.combine(report_date, datetime.min.time()).replace(tzinfo=SAO_PAULO_TZ)
+    local_end = local_start + timedelta(days=1)
+    start_utc = local_start.astimezone(timezone.utc).replace(tzinfo=None)
+    end_utc = local_end.astimezone(timezone.utc).replace(tzinfo=None)
+
+    lead_query = Lead.query.filter(
+        Lead.created_at >= start_utc,
+        Lead.created_at < end_utc
+    )
+    contact_query = ContactLog.query.join(Lead, ContactLog.lead_id == Lead.id).filter(
+        ContactLog.created_at >= start_utc,
+        ContactLog.created_at < end_utc
+    )
+    routing_query = RoutingLog.query.filter(
+        RoutingLog.created_at >= start_utc,
+        RoutingLog.created_at < end_utc
+    )
+    campaign_query = CampaignMetric.query.filter_by(metric_date=report_date)
+    finance_query = FinancialEntry.query.filter_by(entry_date=report_date)
+    invoice_query = Invoice.query.filter(
+        Invoice.status == "Pago",
+        Invoice.paid_at.isnot(None),
+        Invoice.paid_at >= start_utc,
+        Invoice.paid_at < end_utc
+    )
+    closing_query = FinancialClosing.query.filter_by(status="PENDENTE_DE_APROVACAO")
+
+    if company_id is not None:
+        lead_query = lead_query.filter_by(company_id=company_id)
+        contact_query = contact_query.filter(Lead.company_id == company_id)
+        routing_query = routing_query.filter_by(company_id=company_id)
+        campaign_query = campaign_query.filter_by(company_id=company_id)
+        finance_query = finance_query.filter_by(company_id=company_id)
+        invoice_query = invoice_query.filter_by(company_id=company_id)
+        closing_query = closing_query.filter_by(company_id=company_id)
+    if assigned_user_id is not None:
+        lead_query = lead_query.filter_by(assigned_user_id=assigned_user_id)
+        contact_query = contact_query.filter(Lead.assigned_user_id == assigned_user_id)
+
+    leads = lead_query.all()
+    contacts_count = contact_query.count()
+    routing_count = routing_query.count()
+    metrics = campaign_query.all()
+    entries = finance_query.all()
+    paid_invoices = invoice_query.all()
+    pending_closings = closing_query.count()
+
+    by_city = {}
+    by_vertical = {}
+    for lead in leads:
+        city = lead.city or "Não informado"
+        vertical = lead.vertical or lead.modality or "Não classificado"
+        by_city[city] = by_city.get(city, 0) + 1
+        by_vertical[vertical] = by_vertical.get(vertical, 0) + 1
+
+    revenue = sum(e.amount for e in entries if e.entry_type == "RECEITA" and e.status == "Realizado")
+    expenses = sum(e.amount for e in entries if e.entry_type == "DESPESA" and e.status == "Realizado")
+    revenue += sum(i.amount for i in paid_invoices)
+
+    return {
+        "date": report_date.isoformat(),
+        "leads_received": len(leads),
+        "leads_qualified": sum(1 for l in leads if l.status in ("Qualificado", "Proposta", "Convertido")),
+        "leads_converted": sum(1 for l in leads if l.status == "Convertido"),
+        "contacts_logged": contacts_count,
+        "leads_distributed": routing_count,
+        "by_city": by_city,
+        "by_vertical": by_vertical,
+        "marketing": {
+            "spend_reported": round(sum(m.spend for m in metrics), 2),
+            "impressions_reported": sum(m.impressions for m in metrics),
+            "clicks_reported": sum(m.clicks for m in metrics),
+            "reach_reported": sum(m.reach for m in metrics),
+            "metrics_records": len(metrics)
+        },
+        "financial": {
+            "realized_revenue_recorded": round(revenue, 2),
+            "realized_expenses_recorded": round(expenses, 2),
+            "recorded_balance": round(revenue - expenses, 2),
+            "pending_closings_for_approval": pending_closings,
+            "warning": "Resumo baseado nos lançamentos registrados; não representa conciliação bancária nem aprovação de fechamento."
+        }
+    }
+
+
+@app.route("/relatorios-diarios", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER)
+def daily_reports():
+    actor = current_user()
+    yesterday = datetime.now(SAO_PAULO_TZ).date() - timedelta(days=1)
+
+    if request.method == "POST":
+        report_date = parse_date(request.form.get("report_date")) or yesterday
+        content = build_daily_report(report_date)
+        report = DailyReport.query.filter_by(
+            company_id=None, report_date=report_date
+        ).first()
+        if report is None:
+            report = DailyReport(
+                company_id=None,
+                report_date=report_date,
+                generated_by=actor.id,
+                created_at=utc_now()
+            )
+            db.session.add(report)
+        report.content_json = json.dumps(content, ensure_ascii=False)
+        report.email_status = "PENDENTE_DE_CONFIGURACAO"
+        report.generated_by = actor.id
+        report.created_at = utc_now()
+        audit(
+            "RELATORIO_DIARIO_GERADO",
+            "Relatório diário gerado para {}.".format(report_date.isoformat()),
+            user_id=actor.id
+        )
+        db.session.commit()
+        flash("Relatório gerado e salvo no CRM. O envio por e-mail depende da configuração do destinatário e do serviço de envio.", "success")
+        return redirect(url_for("daily_reports", report_id=report.id))
+
+    records = DailyReport.query.filter_by(company_id=None).order_by(
+        DailyReport.report_date.desc()
+    ).limit(60).all()
+    selected_id = safe_int(request.args.get("report_id"))
+    selected = db.session.get(DailyReport, selected_id) if selected_id else (records[0] if records else None)
+    if selected and selected.company_id is not None:
+        abort(404)
+
+    report_data = {}
+    if selected:
+        try:
+            report_data = json.loads(selected.content_json or "{}")
+        except (ValueError, TypeError):
+            report_data = {}
+
+    def rows_for(mapping):
+        return "".join(
+            "<tr><td>{}</td><td>{}</td></tr>".format(
+                html.escape(str(key)), value
+            )
+            for key, value in sorted((mapping or {}).items(), key=lambda item: str(item[0]))
+        ) or "<tr><td colspan='2'>Sem registros</td></tr>"
+
+    marketing = report_data.get("marketing", {})
+    financial = report_data.get("financial", {})
+    history = "".join(
+        '<li><a href="{}">{}</a></li>'.format(
+            url_for("daily_reports", report_id=item.id),
+            item.report_date.strftime("%d/%m/%Y")
+        )
+        for item in records
+    )
+    content = """
+    <div class="panel">
+      <h3>Relatório diário</h3>
+      <p>Relatório do dia anterior, com histórico consultável no CRM. Os valores financeiros são informativos e não aprovam fechamentos.</p>
+      <form method="post">
+        {csrf}
+        <label>Data do relatório</label><input type="date" name="report_date" value="{yesterday}" required>
+        <button class="btn btn-primary" type="submit">Gerar relatório</button>
+      </form>
+      <p class="muted">Envio por e-mail: pendente de definir destinatário autorizado e configurar o serviço de envio. Nenhum e-mail será enviado antes dessa configuração.</p>
+    </div>
+    <div class="panel"><h3>Histórico</h3><ul>{history}</ul></div>
+    <div class="panel">
+      <h3>Resumo {report_date}</h3>
+      <p><strong>Leads recebidos:</strong> {leads} · <strong>Qualificados:</strong> {qualified} · <strong>Convertidos:</strong> {converted}</p>
+      <p><strong>Contatos registrados:</strong> {contacts} · <strong>Distribuídos:</strong> {distributed}</p>
+      <h4>Por cidade</h4><table><tbody>{cities}</tbody></table>
+      <h4>Por nicho</h4><table><tbody>{verticals}</tbody></table>
+    </div>
+    <div class="panel">
+      <h3>Marketing</h3>
+      <p>Investimento informado: {spend} · Impressões: {impressions} · Cliques: {clicks} · Alcance: {reach}</p>
+    </div>
+    <div class="panel">
+      <h3>Financeiro (informativo)</h3>
+      <p>Receitas registradas: {revenue} · Despesas registradas: {expenses} · Saldo registrado: {balance}</p>
+      <p>Fechamentos aguardando autorização MASTER: {pending}</p>
+      <p class="muted">{warning}</p>
+    </div>
+    """.format(
+        csrf=csrf_field(),
+        yesterday=yesterday.isoformat(),
+        history=history or "<li>Nenhum relatório gerado.</li>",
+        report_date=html.escape(report_data.get("date", "Ainda não gerado")),
+        leads=report_data.get("leads_received", 0),
+        qualified=report_data.get("leads_qualified", 0),
+        converted=report_data.get("leads_converted", 0),
+        contacts=report_data.get("contacts_logged", 0),
+        distributed=report_data.get("leads_distributed", 0),
+        cities=rows_for(report_data.get("by_city", {})),
+        verticals=rows_for(report_data.get("by_vertical", {})),
+        spend=format_money(marketing.get("spend_reported", 0)),
+        impressions=marketing.get("impressions_reported", 0),
+        clicks=marketing.get("clicks_reported", 0),
+        reach=marketing.get("reach_reported", 0),
+        revenue=format_money(financial.get("realized_revenue_recorded", 0)),
+        expenses=format_money(financial.get("realized_expenses_recorded", 0)),
+        balance=format_money(financial.get("recorded_balance", 0)),
+        pending=financial.get("pending_closings_for_approval", 0),
+        warning=html.escape(financial.get("warning", ""))
+    )
+    return page("Relatórios diários", content, actor)
 
 
 # ------------------------------------------------------------
