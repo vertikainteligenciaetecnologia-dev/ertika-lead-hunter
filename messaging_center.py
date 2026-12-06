@@ -61,9 +61,9 @@ def register_messaging_center(app, db, Lead, User, MessageQueue, MessageContactP
     def scoped_company_id(actor):
         return None if actor.role == ROLE_MASTER else actor.company_id
 
-    @app.route("/central-atendimento/visao-geral", methods=["GET"])
+    @app.route("/central-atendimento", methods=["GET"])
     @roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
-    def messaging_center_overview():
+    def messaging_center():
         actor = current_user()
         company_id = scoped_company_id(actor)
         configs = MessagingChannelConfig.query.filter_by(company_id=company_id).all()
