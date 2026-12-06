@@ -36,17 +36,18 @@
 ## 4. Segundo cérebro do Lead Hunter
 - Aprender padrões de decisão a partir de ações e decisões registradas no CRM, com contexto, data e origem.
 - Oferecer base de conhecimento consultável para apoiar equipes, sem transformar inferências em regras automáticas sem aprovação.
+- Primeira entrega em staging: registro de decisões/conhecimentos com privacidade MASTER_ONLY, ADMINS ou SELECTED, seleção explícita de usuários e auditoria da criação.
 - Cada registro de conhecimento terá nível de privacidade: somente MASTER, compartilhado com administradores, ou compartilhado com colaboradores autorizados.
 - Compartilhamento exige ação explícita da MASTER e fica auditado; permitir revogar/alterar permissões.
 - Leitura de e-mails somente após conexão/autorização explícita, com escopo definido e indicação das caixas/mensagens acessíveis. Não presumir acesso automático à caixa postal.
 - Distinguir fatos registrados, preferências inferidas e sugestões do sistema.
 
 ## 5. Relatório diário
-- Gerar relatório diário pela manhã, no fuso America/Sao_Paulo, com resumo do dia anterior.
+- Primeira entrega em staging: geração e histórico de relatórios dentro do CRM, com resumo de leads, distribuição, contatos, campanhas e financeiro.
+- Existe endpoint interno protegido por token para futura geração automática e envio por SMTP; exige REPORT_JOB_TOKEN e variáveis REPORT_SMTP_* e REPORT_EMAIL_TO.
 - Disponibilizar o relatório dentro do CRM, com histórico consultável, e enviar também por e-mail para endereço configurado e autorizado.
-- Conteúdo: leads captados, qualificados e distribuídos; cidades/nichos; contatos, conversões e pendências; campanhas e resultados; resumo financeiro; aprovações aguardando decisão.
 - O resumo financeiro deve refletir dados e prévias; nunca aprovar ou confirmar fechamento automaticamente.
-- Horário exato, destinatário e configuração SMTP/e-mail deverão ser definidos antes de ativar o agendamento. Não ativar agora nenhum cron ou rotina diária.
+- Horário exato, destinatário e credenciais de e-mail deverão ser definidos antes de ativar o agendamento. Não ativar agora nenhum cron ou rotina diária.
 
 ## 6. Perfis e isolamento
 - MASTER: visão global, administração de empresas, regras, relatórios e aprovações financeiras.
@@ -58,8 +59,8 @@
 1. Qualificação/classificação/distribuição inteligente — primeira implementação enviada ao staging; ainda exige testes funcionais com usuários e empresas de teste.
 2. Financeiro com pré-fechamento, memória de cálculo e aprovação MASTER — primeira implementação enviada ao staging; aprovação só altera o estado do demonstrativo e não executa pagamentos.
 3. Marketing e gestão de tráfego — painel inicial enviado ao staging; métricas externas ainda dependem de integração oficial autorizada.
-4. Segundo cérebro, níveis de privacidade e conexão de e-mail autorizada.
-5. Relatórios diários no CRM e por e-mail; só ativar agendamento após definir horário e configuração de envio.
+4. Segundo cérebro com níveis de privacidade e compartilhamento explícito — primeira estrutura enviada ao staging; integração de e-mail ainda depende de autorização.
+5. Relatórios diários no CRM e preparação do envio por e-mail — endpoint protegido criado; cron, destinatário e SMTP ainda não configurados nem ativados.
 
 ## 8. Critérios de aceite
 - Testar cada perfil e pelo menos duas empresas distintas para comprovar isolamento.
