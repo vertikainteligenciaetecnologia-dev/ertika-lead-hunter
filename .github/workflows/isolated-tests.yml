@@ -41,5 +41,7 @@ jobs:
           pip install -r requirements.txt
       - name: Check Python syntax
         run: python -m compileall -q .
-      - name: Run isolated application tests
+      - name: Run Meta messaging webhook security tests
+        run: python -m unittest discover -s tests -p "test_meta_messaging.py" -v
+      - name: Run full isolated application tests
         run: python -m unittest discover -s tests -v
