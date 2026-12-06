@@ -461,6 +461,22 @@ class CampaignMetric(db.Model):
     created_at = db.Column(db.DateTime, default=utc_now)
 
 
+class SecondBrainEntry(db.Model):
+    __tablename__ = "second_brain_entries"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=True)
+    title = db.Column(db.String(180), nullable=False)
+    content = db.Column(db.Text, nullable=False)
+    category = db.Column(db.String(80), default="Decisão")
+    source_kind = db.Column(db.String(40), default="Registro no CRM")
+    visibility = db.Column(db.String(30), nullable=False, default="MASTER_ONLY")
+    shared_user_ids_json = db.Column(db.Text, default="[]")
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, default=utc_now)
+    active = db.Column(db.Boolean, default=True)
+
+
 class LeadSource(db.Model):
     __tablename__ = "lead_sources"
 
@@ -1372,7 +1388,8 @@ def navigation_items(user):
         ("Calculadora", "basic_calculator"),
         ("Calculadora de redução de juros", "interest_calculator"),
         ("Pesquisa global", "global_search"),
-        ("Central de Ajuda", "help_center")
+        ("Central de Ajuda", "help_center"),
+        ("Segundo cérebro", "second_brain")
     ]
 
     if user.role in (ROLE_MASTER, ROLE_ADMIN):
@@ -5942,6 +5959,194 @@ def marketing_dashboard():
         metric_empty="<p class='muted'>Nenhuma métrica de mídia cadastrada neste mês.</p>" if not metrics else ""
     )
     return page("Marketing e tráfego", content, actor)
+
+
+# ------------------------------------------------------------
+# SEGUNDO CÉREBRO — DECISÕES E CONHECIMENTO COM COMPARTILHAMENTO
+# E-mails não são acessados por este módulo sem conexão e autorização.
+# ------------------------------------------------------------
+
+@app.route("/segundo-cerebro", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR)
+def second_brain():
+    actor = current_user()
+
+    if request.method == "POST":
+        if actor.role != ROLE_MASTER:
+            abort(403)
+
+        title = clean_text(request.form.get("title"), 180)
+        content_text = clean_text(request.form.get("content"), 6000)
+        category = clean_text(request.form.get("category"), 80) or "Decisão"
+        source_kind = clean_text(request.form.get("source_kind"), 40) or "Registro no CRM"
+        visibility = clean_text(request.form.get("visibility"), 30)
+        company_id = safe_int(request.form.get("company_id")) or None
+        if not title or not content_text:
+            flash("Informe título e conteúdo do conhecimento.", "warning")
+            return redirect(url_for("second_brain"))
+        if visibility not in ("MASTER_ONLY", "ADMINS", "SELECTED"):
+            flash("Nível de compartilhamento inválido.", "warning")
+            return redirect(url_for("second_brain"))
+
+        if company_id and not db.session.get(Company, company_id):
+            abort(400, description="Empresa não encontrada.")
+
+        shared_ids = []
+        if visibility == "SELECTED":
+            requested_ids = [
+                safe_int(value) for value in request.form.getlist("shared_user_ids")
+            ]
+            requested_ids = [value for value in requested_ids if value]
+            q = User.query.filter(
+                User.id.in_(requested_ids),
+                User.active.is_(True),
+                User.role.in_([ROLE_ADMIN, ROLE_COLLABORATOR])
+            )
+            if company_id:
+                q = q.filter(User.company_id == company_id)
+            shared_ids = [u.id for u in q.all()]
+            if not shared_ids:
+                flash("Selecione ao menos um administrador ou colaborador ativo autorizado.", "warning")
+                return redirect(url_for("second_brain"))
+
+        if visibility == "MASTER_ONLY":
+            shared_ids = []
+
+        entry = SecondBrainEntry(
+            company_id=company_id,
+            title=title,
+            content=content_text,
+            category=category,
+            source_kind=source_kind,
+            visibility=visibility,
+            shared_user_ids_json=json.dumps(shared_ids),
+            created_by=actor.id,
+            created_at=utc_now(),
+            active=True
+        )
+        db.session.add(entry)
+        audit(
+            "CONHECIMENTO_SEGUNDO_CEREBRO_CRIADO",
+            "Registro criado: {} — compartilhamento {}".format(title, visibility),
+            company_id=company_id,
+            user_id=actor.id
+        )
+        db.session.commit()
+        flash("Conhecimento registrado com o nível de privacidade escolhido.", "success")
+        return redirect(url_for("second_brain"))
+
+    query = SecondBrainEntry.query.filter_by(active=True)
+    if actor.role == ROLE_MASTER:
+        entries = query.order_by(SecondBrainEntry.created_at.desc()).limit(500).all()
+    else:
+        if not actor.company_id:
+            entries = []
+        else:
+            query = query.filter(
+                db.or_(
+                    SecondBrainEntry.company_id == actor.company_id,
+                    SecondBrainEntry.company_id.is_(None)
+                ),
+                SecondBrainEntry.visibility.in_(["ADMINS", "SELECTED"])
+            )
+            candidates = query.order_by(SecondBrainEntry.created_at.desc()).limit(1000).all()
+            entries = []
+            for item in candidates:
+                if item.visibility == "ADMINS" and actor.role == ROLE_ADMIN:
+                    entries.append(item)
+                elif item.visibility == "SELECTED":
+                    try:
+                        shared_ids = json.loads(item.shared_user_ids_json or "[]")
+                    except (ValueError, TypeError):
+                        shared_ids = []
+                    if actor.id in shared_ids:
+                        entries.append(item)
+
+    cards = ""
+    for item in entries:
+        cards += """
+        <div class="panel">
+          <div class="muted">{category} · {source} · {created}</div>
+          <h3>{title}</h3>
+          <p style="white-space:pre-wrap">{content}</p>
+        </div>
+        """.format(
+            category=html.escape(item.category or "Conhecimento"),
+            source=html.escape(item.source_kind or "Registro no CRM"),
+            created=format_local_datetime(item.created_at),
+            title=html.escape(item.title),
+            content=html.escape(item.content)
+        )
+
+    editor = ""
+    if actor.role == ROLE_MASTER:
+        companies = Company.query.filter_by(active=True).order_by(Company.name).all()
+        company_options = '<option value="">Conhecimento global (MASTER)</option>' + "".join(
+            '<option value="{}">{}</option>'.format(c.id, html.escape(c.name))
+            for c in companies
+        )
+        user_options = "".join(
+            '<option value="{}">{}</option>'.format(
+                u.id,
+                html.escape("{} — {}".format(
+                    u.name, u.company.name if u.company else "Sem empresa"
+                ))
+            )
+            for u in User.query.filter(
+                User.active.is_(True),
+                User.role.in_([ROLE_ADMIN, ROLE_COLLABORATOR])
+            ).order_by(User.name.asc()).all()
+        )
+        editor = """
+        <div class="panel">
+          <h3>Registrar decisão ou conhecimento</h3>
+          <p>Registre critérios e decisões observados no CRM. Inferências e sugestões devem ser revisadas antes de virarem regras operacionais.</p>
+          <form method="post">
+            {csrf}
+            <label>Título</label><input name="title" maxlength="180" required>
+            <label>Categoria</label>
+            <select name="category"><option>Decisão</option><option>Critério de atendimento</option><option>Preferência</option><option>Procedimento</option><option>Aprendizado</option></select>
+            <label>Origem</label>
+            <select name="source_kind"><option>Registro no CRM</option><option>Decisão da MASTER</option><option>Revisão manual</option></select>
+            <label>Empresa relacionada</label><select name="company_id">{companies}</select>
+            <label>Conteúdo e contexto</label><textarea name="content" maxlength="6000" required></textarea>
+            <label>Privacidade</label>
+            <select name="visibility" id="brain-visibility">
+              <option value="MASTER_ONLY">Somente MASTER</option>
+              <option value="ADMINS">Compartilhar com administradores</option>
+              <option value="SELECTED">Compartilhar com usuários selecionados</option>
+            </select>
+            <div id="brain-users" hidden>
+              <label>Usuários autorizados</label><select name="shared_user_ids" multiple size="6">{users}</select>
+            </div>
+            <button class="btn btn-primary" type="submit">Salvar conhecimento</button>
+          </form>
+          <script>
+          (function(){
+            var v=document.getElementById('brain-visibility');
+            var box=document.getElementById('brain-users');
+            function sync(){box.hidden=v.value!=='SELECTED';}
+            v.addEventListener('change',sync);sync();
+          })();
+          </script>
+        </div>
+        """.format(
+            csrf=csrf_field(),
+            companies=company_options,
+            users=user_options
+        )
+
+    email_notice = """
+    <div class="panel">
+      <h3>Integração de e-mail</h3>
+      <p>A leitura de e-mails ainda não está conectada. Nenhuma caixa postal está sendo acessada. Essa função só será habilitada depois de você autorizar a conta e definir quais mensagens ou pastas poderão ser consultadas.</p>
+    </div>
+    """
+    content = editor + email_notice + cards
+    if not entries:
+        content += '<div class="panel"><p class="muted">Nenhum conhecimento compartilhado com este perfil.</p></div>'
+    return page("Segundo cérebro", content, actor)
 
 
 # ------------------------------------------------------------
