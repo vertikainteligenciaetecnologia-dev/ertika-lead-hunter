@@ -219,7 +219,7 @@ def register_capture_module(app, db, User, Lead, ROLE_MASTER, login_required,
                 flash("Não foi possível concluir a consulta. Consulte os logs e tente novamente mais tarde.", "warning")
             return redirect(url_for("capture_console"))
 
-        automatic_enabled = bool(os.getenv("OSM_CAPTURE_TOKEN", "").strip())
+        automatic_enabled = os.getenv("OSM_CAPTURE_SCHEDULE_ACTIVE", "").strip().lower() == "true"
         content = """
         <div class="panel">
           <h3>Radar de empresas — OpenStreetMap</h3>
