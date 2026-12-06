@@ -7878,7 +7878,7 @@ def security_headers(response):
     if request.path == "/" and response.mimetype == "text/html":
         html_body = response.get_data(as_text=True)
         html_body = re.sub(
-            r'<section\\b(?:(?!</section>).)*Formulário de prospecção empresarial(?:(?!</section>).)*</section>',
+            r'<section\b(?:(?!</section>).)*Formulário de prospecção empresarial(?:(?!</section>).)*</section>',
             "",
             html_body,
             flags=re.IGNORECASE | re.DOTALL,
