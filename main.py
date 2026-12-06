@@ -2367,6 +2367,14 @@ def public_capture():
             user_id=None
         )
         db.session.commit()
+        if consent_whatsapp:
+            sender = globals().get("WHATSAPP_SEND_WELCOME")
+            if sender:
+                try:
+                    sender(lead.id)
+                except Exception:
+                    db.session.rollback()
+                    logger.exception("Falha ao processar a fila de boas-vindas do WhatsApp.")
         flash("Solicitação recebida. A equipe poderá entrar em contato conforme a autorização fornecida.", "success")
     except SQLAlchemyError:
         db.session.rollback()
@@ -9556,6 +9564,17 @@ MESSAGING_MODELS = register_messaging_center(
     current_user, current_company, roles_required,
     page, csrf_field, clean_text, utc_now, audit,
     ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR
+)
+
+from whatsapp_cloud import register_whatsapp_cloud
+WHATSAPP_SEND_WELCOME = register_whatsapp_cloud(
+    app, db, Lead, MessageQueue, MessageContactPreference,
+    clean_text, normalize_phone, utc_now, logger
+)
+
+from meta_messaging import register_meta_messaging
+register_meta_messaging(
+    app, db, Lead, MessageQueue, clean_text, utc_now, logger
 )
 
 from team_operations import register_team_operations

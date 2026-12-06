@@ -5,9 +5,11 @@ name: Isolated application tests
   push:
     branches:
       - audit/lead-hunter-safe-review
+      - feature/social-whatsapp-staging
   pull_request:
     branches:
       - main
+      - audit/lead-hunter-safe-review
   workflow_dispatch:
 
 permissions:
@@ -38,6 +40,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
       - name: Check Python syntax
-        run: python -m compileall -q main.py tests
-      - name: Run isolated application tests
+        run: python -m compileall -q .
+      - name: Run Meta messaging webhook security tests
+        run: python -m unittest discover -s tests -p "test_meta_messaging.py" -v
+      - name: Run full isolated application tests
         run: python -m unittest discover -s tests -v
