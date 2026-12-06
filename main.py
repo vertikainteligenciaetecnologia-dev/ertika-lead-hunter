@@ -9567,7 +9567,8 @@ register_capture_module(
 
 from messaging_center import register_messaging_center
 MESSAGING_MODELS = register_messaging_center(
-    app, db, Lead, User, current_user, current_company, roles_required,
+    app, db, Lead, User, MessageQueue, MessageContactPreference,
+    current_user, current_company, roles_required,
     page, csrf_field, clean_text, utc_now, audit,
     ROLE_MASTER, ROLE_ADMIN, ROLE_COLLABORATOR
 )
