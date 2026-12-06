@@ -7185,9 +7185,11 @@ def help_center():
          "Na Central de Ajuda, pesquise pelo nome do módulo ou pela mensagem exibida. Se o problema continuar, envie ao suporte o perfil utilizado, empresa, módulo, data e horário aproximado e uma captura sem dados sensíveis. Nunca envie senha, token, código de autenticação ou dados bancários.")
     ]
     allowed = {"ALL", user.role}
-    items = [x for x in role_articles if x[0] not in ("MASTER", "Administrador") or
+    items = [x for x in role_articles
+             if x[0] not in ("MASTER", "Administrador", "Colaborador") or
              (x[0] == "MASTER" and user.role == ROLE_MASTER) or
-             (x[0] == "Administrador" and user.role in (ROLE_MASTER, ROLE_ADMIN))]
+             (x[0] == "Administrador" and user.role in (ROLE_MASTER, ROLE_ADMIN)) or
+             (x[0] == "Colaborador" and user.role == ROLE_COLLABORATOR)]
     try:
         db_articles = HelpArticle.query.filter(
             HelpArticle.active.is_(True),
