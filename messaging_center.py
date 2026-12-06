@@ -6,6 +6,7 @@ específicos serem validados.
 """
 import json
 import html
+import html
 from datetime import datetime
 from flask import request, redirect, url_for, abort, flash
 from sqlalchemy import or_
@@ -92,7 +93,7 @@ def register_messaging_center(app, db, Lead, User, current_user, current_company
             ).order_by(MessagingEvent.created_at.desc()).limit(40).all()
             conversations = MessagingConversation.query.filter(
                 MessagingConversation.company_id == company_id,
-                MessagingConversation.lead_id.in_(allowed_ids) if allowed_ids else db.false()
+                MessagingConversation.lead_id.in_(allowed_ids) if allowed_ids else (Lead.id == -1)
             ).order_by(MessagingConversation.created_at.desc()).limit(40).all()
 
         cards = ""
@@ -112,10 +113,10 @@ def register_messaging_center(app, db, Lead, User, current_user, current_company
         for item in events:
             lead_name = item.lead.name if item.lead else "Lead"
             event_rows += (
-                "<tr><td>" + str(item.id) + "</td><td>" + html.escape(clean_text(lead_name, 120))
-                + "</td><td>" + html.escape(CHANNEL_LABELS.get(item.channel, item.channel))
-                + "</td><td>" + html.escape(clean_text(item.status, 60))
-                + "</td><td>" + html.escape(clean_text(item.body, 180))
+                "<tr><td>" + str(item.id) + "</td><td>" + html.escape(html.escape(clean_text(lead_name, 120)))
+                + "</td><td>" + html.escape(html.escape(CHANNEL_LABELS.get(item.channel, item.channel)))
+                + "</td><td>" + html.escape(html.escape(clean_text(item.status, 60)))
+                + "</td><td>" + html.escape(html.escape(clean_text(item.body, 180)))
                 + "</td></tr>"
             )
         if not event_rows:
