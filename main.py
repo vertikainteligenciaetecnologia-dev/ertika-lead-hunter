@@ -7804,6 +7804,11 @@ def initialize_database():
         seed_help_articles()
         bootstrap_master()
         db.session.commit()
+# Captação empresarial diária independente de campanhas (execução protegida por token).
+from daily_capture import register_daily_capture
+register_daily_capture(app, db, Lead, AuditLog, utc_now, normalize_phone, logger)
+
+
 # ------------------------------------------------------------
 # CABEÇALHOS DE SEGURANÇA
 # ------------------------------------------------------------
