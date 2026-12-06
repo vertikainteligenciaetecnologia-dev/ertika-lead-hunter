@@ -1113,8 +1113,63 @@ small, .muted { color: var(--muted); }
 .main {
     flex: 1;
     min-width: 0;
-    padding: 26px;
+    width: 100%;
+    max-width: none;
+    padding: 32px clamp(20px, 3vw, 48px);
 }
+.nav-group {
+    margin: 7px 0;
+    border: 1px solid rgba(255,255,255,.09);
+    border-radius: 11px;
+    overflow: hidden;
+    background: rgba(255,255,255,.025);
+}
+.nav-group summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 13px 14px;
+    color: #eef5fc;
+    font-size: 13px;
+    font-weight: 800;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.nav-group summary::-webkit-details-marker { display: none; }
+.nav-group summary:after { content: "+"; color: var(--gold2); font-size: 18px; }
+.nav-group[open] summary:after { content: "−"; }
+.nav-group[open] summary { background: rgba(255,255,255,.055); }
+.nav-group-links { padding: 4px 7px 8px; }
+.nav-group .side-link { min-height: 39px; padding: 9px 11px; margin: 2px 0; }
+.sidebar { width: 248px; flex-basis: 248px; padding: 18px 11px; }
+.master-shortcuts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 16px;
+    margin: 12px 0 24px;
+}
+.master-shortcut {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 88px;
+    padding: 18px;
+    border: 1px solid #dce5ef;
+    border-radius: 15px;
+    background: #fff;
+    color: var(--text);
+    text-decoration: none;
+    box-shadow: 0 5px 18px rgba(10,30,55,.055);
+    transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.master-shortcut:hover { transform: translateY(-2px); border-color: #8db8e3; box-shadow: 0 9px 22px rgba(10,30,55,.09); }
+.master-shortcut-icon {
+    width: 44px; height: 44px; flex: 0 0 44px;
+    display: grid; place-items: center; border-radius: 12px;
+    background: #eaf3fc; color: #1268b3; font-size: 21px; font-weight: 900;
+}
+.master-shortcut strong { display: block; font-size: 14px; margin-bottom: 4px; }
+.master-shortcut small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; }
 
 .page-title {
     font-size: 25px;
@@ -1368,7 +1423,12 @@ th {
         white-space: normal;
         font-size: 12px;
     }
-    .main { padding: 17px; }
+    .main { padding: 18px 14px; }
+    .master-shortcuts { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+    .master-shortcut { min-height: 82px; padding: 12px; gap: 9px; }
+    .master-shortcut-icon { width: 36px; height: 36px; flex-basis: 36px; font-size: 17px; }
+    .master-shortcut strong { font-size: 12px; }
+    .master-shortcut small { font-size: 10px; }
     .grid { grid-template-columns: 1fr; }
     .topbar { align-items: center; }
     .global-search { order: 3; flex-basis: 100%; max-width: none; }
@@ -1484,10 +1544,56 @@ def page(title, content, user=None):
             content=safe_content
         )
 
-    nav = "".join(
-        nav_link(label, endpoint)
-        for label, endpoint in navigation_items(user)
-    )
+    nav_items = navigation_items(user)
+    if user.role == ROLE_MASTER:
+        nav_groups = [
+            ("Início", [("Painel", "dashboard")]),
+            ("Comercial", [
+                ("Leads", "leads"),
+                ("Agenda de retornos", "followup_agenda"),
+                ("Calculadora", "basic_calculator"),
+                ("Calculadora de redução de juros", "interest_calculator"),
+                ("Pesquisa global", "global_search")
+            ]),
+            ("Gestão", [
+                ("Empresas", "companies"),
+                ("Usuários", "users"),
+                ("Contratos", "contracts"),
+                ("Planos da plataforma", "pricing_plans"),
+                ("Editar planos", "manage_pricing_plans")
+            ]),
+            ("Financeiro", [
+                ("Financeiro", "finance"),
+                ("Lançamentos financeiros", "financial_entries"),
+                ("Pré-fechamento mensal", "financial_closing"),
+                ("Relatórios diários", "daily_reports")
+            ]),
+            ("Marketing e crescimento", [
+                ("Marketing e tráfego", "marketing_dashboard"),
+                ("Campanhas", "campaigns"),
+                ("Distribuição inteligente", "routing"),
+                ("Captação automática", "master_lead_automation"),
+                ("Captação por intenção", "master_intent_capture")
+            ]),
+            ("Inteligência e sistema", [
+                ("Segundo cérebro", "second_brain"),
+                ("Integrações", "integrations"),
+                ("Auditoria", "audit_page"),
+                ("Dados da Vértika", "master_vertika_profile"),
+                ("Central de Ajuda", "help_center")
+            ])
+        ]
+        nav = ""
+        for group_title, group_items in nav_groups:
+            links = "".join(nav_link(label, endpoint) for label, endpoint in group_items)
+            is_active_group = any(request.endpoint == endpoint for _, endpoint in group_items)
+            nav += (
+                '<details class="nav-group"' + (' open' if is_active_group else '') + '>'
+                '<summary>' + html.escape(group_title) + '</summary>'
+                '<div class="nav-group-links">' + links + '</div></details>'
+            )
+    else:
+        nav = "".join(nav_link(label, endpoint) for label, endpoint in nav_items)
 
     company = current_company()
     company_name = (company.trade_name or company.name) if company else "Gestão global"
@@ -2808,6 +2914,28 @@ def dashboard():
         quick_actions += (
             ' <a class="btn btn-light" href="' + url_for("campaigns") + '">Gerenciar campanhas</a>'
         )
+    if user.role == ROLE_MASTER:
+        master_shortcuts = """
+        <section class="master-shortcuts" aria-label="Atalhos do Portal Master">
+          <a class="master-shortcut" href="{leads}"><span class="master-shortcut-icon">◎</span><span><strong>Leads e qualificação</strong><small>Consultar, qualificar e acompanhar oportunidades</small></span></a>
+          <a class="master-shortcut" href="{routing}"><span class="master-shortcut-icon">⇄</span><span><strong>Distribuição inteligente</strong><small>Regras, equipes e encaminhamento</small></span></a>
+          <a class="master-shortcut" href="{marketing}"><span class="master-shortcut-icon">↗</span><span><strong>Marketing e tráfego</strong><small>Campanhas, investimento e resultados</small></span></a>
+          <a class="master-shortcut" href="{entries}"><span class="master-shortcut-icon">＋</span><span><strong>Lançamentos financeiros</strong><small>Registrar receitas e despesas</small></span></a>
+          <a class="master-shortcut" href="{closing}"><span class="master-shortcut-icon">▤</span><span><strong>Pré-fechamento mensal</strong><small>Conferir valores e enviar para aprovação</small></span></a>
+          <a class="master-shortcut" href="{reports}"><span class="master-shortcut-icon">▥</span><span><strong>Relatórios diários</strong><small>Resumo operacional e financeiro</small></span></a>
+          <a class="master-shortcut" href="{brain}"><span class="master-shortcut-icon">✧</span><span><strong>Segundo cérebro</strong><small>Decisões, conhecimento e compartilhamento</small></span></a>
+          <a class="master-shortcut" href="{companies}"><span class="master-shortcut-icon">▦</span><span><strong>Empresas e equipe</strong><small>Administrar empresas e colaboradores</small></span></a>
+        </section>
+        """.format(
+            leads=url_for("leads"), routing=url_for("routing"),
+            marketing=url_for("marketing_dashboard"),
+            entries=url_for("financial_entries"),
+            closing=url_for("financial_closing"),
+            reports=url_for("daily_reports"), brain=url_for("second_brain"),
+            companies=url_for("companies")
+        )
+    else:
+        master_shortcuts = ""
 
     recent_query = lead_scope(
         Lead.query.order_by(Lead.created_at.desc())
@@ -2870,6 +2998,8 @@ def dashboard():
       </div>
     </div>
 
+    {master_shortcuts}
+
     <div class="panel">
       <h3>Acesso rápido</h3>
       <p class="muted">Atalhos para as tarefas mais usadas no seu perfil.</p>
@@ -2924,6 +3054,7 @@ def dashboard():
         usuarios=usuarios,
         rows=rows,
         quick_actions=quick_actions,
+        master_shortcuts=master_shortcuts,
         goal_panel=goal_panel,
         conversion_rate=conversion_rate,
         qualification_rate=qualification_rate,
