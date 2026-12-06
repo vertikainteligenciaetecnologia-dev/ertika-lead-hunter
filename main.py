@@ -445,6 +445,22 @@ class Campaign(db.Model):
     updated_at = db.Column(db.DateTime, default=utc_now)
 
 
+class CampaignMetric(db.Model):
+    __tablename__ = "campaign_metrics"
+
+    id = db.Column(db.Integer, primary_key=True)
+    campaign_id = db.Column(db.Integer, db.ForeignKey("campaigns.id"), nullable=False)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id"), nullable=True)
+    metric_date = db.Column(db.Date, nullable=False)
+    spend = db.Column(db.Float, nullable=False, default=0)
+    impressions = db.Column(db.Integer, nullable=False, default=0)
+    clicks = db.Column(db.Integer, nullable=False, default=0)
+    reach = db.Column(db.Integer, nullable=False, default=0)
+    notes = db.Column(db.Text)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, default=utc_now)
+
+
 class LeadSource(db.Model):
     __tablename__ = "lead_sources"
 
@@ -5717,6 +5733,209 @@ def toggle_campaign(campaign_id):
     db.session.commit()
     flash("Campanha {}.".format(campaign.status.lower()), "success")
     return redirect(url_for("campaigns"))
+
+
+# ------------------------------------------------------------
+# MARKETING — GESTÃO DE CAMPANHAS E TRÁFEGO
+# Métricas de mídia são informadas manualmente até haver integração
+# oficial e autorizada com as plataformas de anúncios.
+# ------------------------------------------------------------
+
+@app.route("/marketing", methods=["GET", "POST"])
+@login_required
+@roles_required(ROLE_MASTER, ROLE_ADMIN)
+def marketing_dashboard():
+    actor = current_user()
+
+    if request.method == "POST":
+        campaign_id = safe_int(request.form.get("campaign_id"))
+        campaign = db.session.get(Campaign, campaign_id) if campaign_id else None
+        if not campaign:
+            abort(400, description="Campanha não encontrada.")
+        if actor.role != ROLE_MASTER and campaign.company_id != actor.company_id:
+            abort(403)
+
+        metric_date = parse_date(request.form.get("metric_date"))
+        spend = money_value(request.form.get("spend") or "0")
+        impressions = safe_int(request.form.get("impressions"), 0)
+        clicks = safe_int(request.form.get("clicks"), 0)
+        reach = safe_int(request.form.get("reach"), 0)
+        if not metric_date or min(spend, impressions, clicks, reach) < 0:
+            flash("Confira a data e informe métricas iguais ou maiores que zero.", "warning")
+            return redirect(url_for("marketing_dashboard"))
+
+        item = CampaignMetric(
+            campaign_id=campaign.id,
+            company_id=campaign.company_id,
+            metric_date=metric_date,
+            spend=round(spend, 2),
+            impressions=impressions,
+            clicks=clicks,
+            reach=reach,
+            notes=clean_text(request.form.get("notes"), 1000),
+            created_by=actor.id,
+            created_at=utc_now()
+        )
+        db.session.add(item)
+        audit(
+            "METRICA_MARKETING_REGISTRADA",
+            "Métrica registrada para a campanha " + campaign.name,
+            company_id=campaign.company_id,
+            user_id=actor.id
+        )
+        db.session.commit()
+        flash("Métricas de campanha registradas.", "success")
+        return redirect(url_for("marketing_dashboard"))
+
+    period = clean_text(request.args.get("period"), 7) or date.today().strftime("%Y-%m")
+    try:
+        month_start = datetime.strptime(period, "%Y-%m").date().replace(day=1)
+        next_month = date(
+            month_start.year + (1 if month_start.month == 12 else 0),
+            1 if month_start.month == 12 else month_start.month + 1,
+            1
+        )
+    except ValueError:
+        period = date.today().strftime("%Y-%m")
+        month_start = date.today().replace(day=1)
+        next_month = date(
+            month_start.year + (1 if month_start.month == 12 else 0),
+            1 if month_start.month == 12 else month_start.month + 1,
+            1
+        )
+
+    campaign_query = Campaign.query
+    if actor.role != ROLE_MASTER:
+        campaign_query = campaign_query.filter_by(company_id=actor.company_id)
+    campaigns_list = campaign_query.order_by(Campaign.name.asc()).all()
+    campaign_ids = [c.id for c in campaigns_list]
+
+    metric_query = CampaignMetric.query.filter(
+        CampaignMetric.metric_date >= month_start,
+        CampaignMetric.metric_date < next_month
+    )
+    if actor.role != ROLE_MASTER:
+        metric_query = metric_query.filter_by(company_id=actor.company_id)
+    else:
+        metric_query = (
+            metric_query.filter(CampaignMetric.campaign_id.in_(campaign_ids))
+            if campaign_ids else metric_query.filter(CampaignMetric.id == -1)
+        )
+
+    metrics = metric_query.all()
+    total_spend = sum(m.spend for m in metrics)
+    total_impressions = sum(m.impressions for m in metrics)
+    total_clicks = sum(m.clicks for m in metrics)
+
+    qualified_total = 0
+    converted_total = 0
+    leads_total = 0
+    campaign_rows = ""
+    for campaign in campaigns_list:
+        lead_query = Lead.query.filter_by(campaign_id=campaign.id)
+        if actor.role != ROLE_MASTER:
+            lead_query = lead_query.filter_by(company_id=actor.company_id)
+        lead_total = lead_query.count()
+        qualified = lead_query.filter(
+            Lead.status.in_(["Qualificado", "Proposta", "Convertido"])
+        ).count()
+        converted = lead_query.filter_by(status="Convertido").count()
+        leads_total += lead_total
+        qualified_total += qualified
+        converted_total += converted
+
+        campaign_spend = sum(m.spend for m in metrics if m.campaign_id == campaign.id)
+        campaign_rows += (
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td>"
+            "<td>{}</td><td>{}</td><td>{}</td></tr>"
+        ).format(
+            html.escape(campaign.name),
+            html.escape(campaign.segment),
+            html.escape(campaign.status),
+            lead_total, qualified, converted, format_money(campaign_spend)
+        )
+
+    cpl = total_spend / leads_total if leads_total else 0
+    conversion_rate = converted_total / leads_total * 100 if leads_total else 0
+    campaign_options = "".join(
+        '<option value="{}">{}</option>'.format(c.id, html.escape(c.name))
+        for c in campaigns_list
+    )
+    metric_rows = "".join(
+        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            m.metric_date.strftime("%d/%m/%Y"),
+            html.escape(next((c.name for c in campaigns_list if c.id == m.campaign_id), "Campanha")),
+            format_money(m.spend), m.impressions, m.clicks, m.reach
+        )
+        for m in sorted(metrics, key=lambda x: x.metric_date, reverse=True)
+    )
+
+    content = """
+    <div class="panel">
+      <h3>Marketing e gestão de tráfego</h3>
+      <p>Visão de campanhas, investimento informado, resultados de captação e conversão. Valores de mídia são lançados manualmente até conectar plataformas oficiais.</p>
+      <form method="get">
+        <label>Período</label><input type="month" name="period" value="{period}">
+        <button class="btn btn-light" type="submit">Atualizar painel</button>
+      </form>
+    </div>
+    <div class="grid">
+      <div class="panel"><div class="muted">Investimento informado</div><strong>{spend}</strong></div>
+      <div class="panel"><div class="muted">Impressões</div><strong>{impressions}</strong></div>
+      <div class="panel"><div class="muted">Cliques</div><strong>{clicks}</strong></div>
+      <div class="panel"><div class="muted">Leads captados</div><strong>{leads}</strong></div>
+      <div class="panel"><div class="muted">Qualificados</div><strong>{qualified}</strong></div>
+      <div class="panel"><div class="muted">Convertidos</div><strong>{converted}</strong></div>
+      <div class="panel"><div class="muted">Custo por lead (estimado)</div><strong>{cpl}</strong></div>
+      <div class="panel"><div class="muted">Conversão de lead</div><strong>{conversion}%</strong></div>
+    </div>
+    <div class="panel">
+      <h3>Registrar resultado de mídia</h3>
+      <p class="muted">Informe os dados do gerenciador de anúncios. O CRM não inventa nem busca métricas sem integração autorizada.</p>
+      <form method="post">
+        {csrf}
+        <label>Campanha</label><select name="campaign_id" required>{campaign_options}</select>
+        <label>Data do relatório</label><input type="date" name="metric_date" required>
+        <label>Investimento (R$)</label><input name="spend" placeholder="0,00" value="0">
+        <label>Impressões</label><input type="number" min="0" name="impressions" value="0">
+        <label>Cliques</label><input type="number" min="0" name="clicks" value="0">
+        <label>Alcance</label><input type="number" min="0" name="reach" value="0">
+        <label>Observações</label><textarea name="notes" maxlength="1000"></textarea>
+        <button class="btn btn-primary" type="submit">Salvar métricas</button>
+      </form>
+    </div>
+    <div class="panel table-wrap">
+      <h3>Desempenho por campanha</h3>
+      <table><thead><tr><th>Campanha</th><th>Segmento</th><th>Status</th>
+      <th>Leads</th><th>Qualificados</th><th>Convertidos</th><th>Investimento</th></tr></thead>
+      <tbody>{campaign_rows}</tbody></table>
+      {campaign_empty}
+    </div>
+    <div class="panel table-wrap">
+      <h3>Histórico de métricas de mídia</h3>
+      <table><thead><tr><th>Data</th><th>Campanha</th><th>Investimento</th>
+      <th>Impressões</th><th>Cliques</th><th>Alcance</th></tr></thead>
+      <tbody>{metric_rows}</tbody></table>
+      {metric_empty}
+    </div>
+    """.format(
+        period=html.escape(period),
+        spend=format_money(total_spend),
+        impressions=total_impressions,
+        clicks=total_clicks,
+        leads=leads_total,
+        qualified=qualified_total,
+        converted=converted_total,
+        cpl=format_money(cpl),
+        conversion=round(conversion_rate, 1),
+        csrf=csrf_field(),
+        campaign_options=campaign_options,
+        campaign_rows=campaign_rows,
+        campaign_empty="<p class='muted'>Nenhuma campanha cadastrada.</p>" if not campaigns_list else "",
+        metric_rows=metric_rows,
+        metric_empty="<p class='muted'>Nenhuma métrica de mídia cadastrada neste mês.</p>" if not metrics else ""
+    )
+    return page("Marketing e tráfego", content, actor)
 
 
 # ------------------------------------------------------------
