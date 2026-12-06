@@ -7872,6 +7872,19 @@ def security_headers(response):
     )
     response.headers["Cache-Control"] = "no-store"
 
+    # Defesa adicional: a página inicial deve exibir somente o formulário
+    # unificado. Remove qualquer seção legada de prospecção empresarial
+    # caso algum template/importação antiga a injete na resposta.
+    if request.path == "/" and response.mimetype == "text/html":
+        html_body = response.get_data(as_text=True)
+        html_body = re.sub(
+            r'<section\\b(?:(?!</section>).)*Formulário de prospecção empresarial(?:(?!</section>).)*</section>',
+            "",
+            html_body,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        response.set_data(html_body)
+
     return response
 
 
