@@ -19,11 +19,14 @@
 
 ## 2. Marketing, campanhas e gestão de tráfego
 - Painel para campanhas, canais, orçamento, origem, público/nicho, leads gerados, custo, qualificação e conversões.
-- Separar métricas efetivamente recebidas de estimativas; integrações externas dependem de conexão e autorização oficiais.
+- Primeira entrega em staging: painel `/marketing` com métricas de mídia registradas manualmente (investimento, impressões, cliques e alcance) e indicadores do CRM (leads, qualificados, convertidos, custo por lead estimado e taxa de conversão).
+- Separar métricas efetivamente recebidas de estimativas; integrações externas dependem de conexão e autorização oficiais. Nenhum número de plataforma será inventado.
 - Histórico de alterações e permissões por perfil/empresa.
 
 ## 3. Financeiro e fechamento mensal
 - Consolidar receitas, despesas, comissões, cobranças, pagamentos, vencimentos, inadimplência e pendências por empresa e período.
+- Primeira entrega em staging: cadastro de lançamentos de receita/despesa e pré-fechamento mensal com receitas e despesas realizadas, previsões separadas, saldo e memória de cálculo.
+- Considerar faturas pagas como receita no mês de pagamento e alertar para evitar duplicidade de lançamentos.
 - Preparar fluxo de caixa e pré-fechamento mensal com memória de cálculo, origem de cada lançamento, divergências e explicação passo a passo.
 - O fechamento fica em estado PENDENTE DE APROVAÇÃO até a autorização expressa da MASTER.
 - Antes da aprovação, permitir revisar, corrigir e recalcular; registrar quem aprovou, quando, versão e demonstrativo aprovado.
@@ -52,9 +55,9 @@
 - Aplicar escopo no servidor em todas as consultas, rotas, exportações, pesquisas, relatórios e APIs; ocultar elementos de interface não substitui autorização.
 
 ## 7. Ordem de implementação
-1. Auditoria do código atual e qualificação/classificação/distribuição inteligente.
-2. Financeiro com pré-fechamento, memória de cálculo e aprovação MASTER.
-3. Marketing e gestão de tráfego.
+1. Qualificação/classificação/distribuição inteligente — primeira implementação enviada ao staging; ainda exige testes funcionais com usuários e empresas de teste.
+2. Financeiro com pré-fechamento, memória de cálculo e aprovação MASTER — primeira implementação enviada ao staging; aprovação só altera o estado do demonstrativo e não executa pagamentos.
+3. Marketing e gestão de tráfego — painel inicial enviado ao staging; métricas externas ainda dependem de integração oficial autorizada.
 4. Segundo cérebro, níveis de privacidade e conexão de e-mail autorizada.
 5. Relatórios diários no CRM e por e-mail; só ativar agendamento após definir horário e configuração de envio.
 
