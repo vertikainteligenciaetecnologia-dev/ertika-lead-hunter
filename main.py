@@ -1679,8 +1679,6 @@ def page(title, content, user=None):
             ])
         ]
 
-    nav_groups.append(("Atendimento", [("Central de Atendimento", "messaging_center")]))
-
     nav = ""
     for group_title, group_items in nav_groups:
         links = "".join(
